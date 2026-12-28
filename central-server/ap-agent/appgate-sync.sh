@@ -291,9 +291,9 @@ while true; do
 						}
 						split(sline, f, " "); mac = tolower(f[2]); rx = 0; tx = 0
 					} else if (sline ~ /^[ \t]*rx bytes:[ \t]+/) {
-						split(sline, f, " "); rx = f[3] + 0
-					} else if (sline ~ /^[ \t]*tx bytes:[ \t]+/) {
 						split(sline, f, " "); tx = f[3] + 0
+					} else if (sline ~ /^[ \t]*tx bytes:[ \t]+/) {
+						split(sline, f, " "); rx = f[3] + 0
 					}
 				}
 				close(scmd)
