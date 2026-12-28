@@ -62,5 +62,6 @@ sha256sum -c SHA256SUMS.txt
 ---
 
 ## Known Limitations / Roadmap
-- The AP local `/cgi-bin/grant` endpoint currently uses plain HTTP (TLS is supported on the HTTP CONNECT proxy).
+- **Grant API (`:8080`) HTTP Limitation:** The AP local `/cgi-bin/grant` and `/api/v1/grant` endpoint currently uses plain HTTP on the local Wi-Fi/LAN segment (protected only by L2 WPA2/WPA3 encryption; TLS is supported on the HTTP CONNECT proxy). For untrusted L2 segments, use `http_proxy_tls` or Device Rules.
+- **Production Transport:** Always enable HTTPS (`--tls-cert` / `--tls-key`) on `appgate-central` and rotate `ENROLL_KEY` after onboarding APs; `appgate-sync.sh` blocks plain `http://` unless `ALLOW_INSECURE_HTTP=1` is explicitly set for local lab testing.
 - Multi-site / multi-tenant isolation in Central Server is planned for Phase 2 (currently single-site per server instance).

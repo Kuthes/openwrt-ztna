@@ -52,19 +52,9 @@ Use this to manage policies, accounts, connected clients, and activity logs for 
 ### Part 1: Start AppGate Central Server (on Windows or Linux Mini-Box)
 
 1. Download `appgate-central` from the GitHub Release (or build from `central-server/` with `cargo build --release`).
-2. Start the server:
+2. Start the server. **HTTPS (`--tls-cert` + `--tls-key`) and `--master-key` are required for production deployments** so enrollment keys, AP bearer tokens, and policy updates are never sent in plaintext:
 
-**Windows (PowerShell):**
-```powershell
-.\appgate-central.exe --listen 0.0.0.0:8443 --db .\appgate.db --site-name "Default Site"
-```
-
-**Linux:**
-```sh
-./appgate-central --listen 0.0.0.0:8443 --db ./appgate.db --site-name "Default Site"
-```
-
-**Production Security Flags (Recommended):**
+**Production (Required for Pilot / Customer Sites):**
 ```sh
 ./appgate-central \
   --listen 0.0.0.0:8443 \
@@ -77,7 +67,12 @@ Use this to manage policies, accounts, connected clients, and activity logs for 
 - `--tls-cert` and `--tls-key` enable native HTTPS and automatically turn on `--secure-cookies`.
 - `--master-key` (or `APPGATE_MASTER_KEY`) encrypts `accounts.password` at rest in SQLite using AES-256-GCM.
 
-3. Open `http://<SERVER_IP>:8443` (or `https://...` if TLS is enabled) in your browser.
+**Local Lab / Development Only (Plain HTTP):**
+```powershell
+.\appgate-central.exe --listen 0.0.0.0:8443 --db .\appgate.db --site-name "Default Site"
+```
+
+3. Open `https://<SERVER_IP>:8443` in your browser (`http://` for local lab only).
 4. Check the server terminal output on first startup for the generated `admin` password (or set `APPGATE_ADMIN_PASS` beforehand).
 
 ### Part 2: Onboard One or More APs (Zero-Touch)
@@ -92,23 +87,30 @@ Use this to manage policies, accounts, connected clients, and activity logs for 
      cp appgate-sync.init /etc/init.d/appgate-sync
      chmod +x /usr/bin/appgate-sync.sh /etc/init.d/appgate-sync
      ```
-   - Create `/etc/appgate-sync.conf` using the copied snippet (set `CENTRAL_URL` to your server IP if `appgate.local` is not configured in DNS):
+   - Create `/etc/appgate-sync.conf` using `https://` (set `TLS_CA_CERT` if using an internal/self-signed CA; `ALLOW_INSECURE_HTTP=1` is required if testing over plain `http://` in a lab):
      ```sh
      cat <<'EOF' > /etc/appgate-sync.conf
-     CENTRAL_URL=http://<SERVER_IP>:8443
+     CENTRAL_URL=https://<SERVER_IP>:8443
      ENROLL_KEY=<SITE_ENROLL_KEY>
-     POLL_INTERVAL=15
-     CONFIG_PATH=/etc/appgated/config.json
-     APPGATED_BIN=/usr/bin/appgated
-     STATE_DIR=/tmp/appgate-sync
+     TLS_CA_CERT=/etc/appgate-ca.crt
+     INTERVAL=15
      EOF
+     chmod 600 /etc/appgate-sync.conf
      ```
    - Enable and start the sync service:
      ```sh
      /etc/init.d/appgate-sync enable
      /etc/init.d/appgate-sync start
      ```
-4. Within 15 seconds, the AP auto-enrolls with the Central Server, saves its unique `AP_TOKEN` into `/etc/appgate-sync.conf`, downloads its policy config, and appears **Online** in the Web UI.
+4. Within 15 seconds, the AP auto-enrolls over HTTPS, replaces `ENROLL_KEY` in `/etc/appgate-sync.conf` (`chmod 600`) with its own unique 256-bit `AP_TOKEN` (stored as a SHA-256 hash on the server), downloads its policy config, and appears **Online** in the Web UI.
+5. **Rotate the Site `ENROLL_KEY`:** Once your site's APs are enrolled, click **Rotate Key** under **Zero-Touch AP Onboarding** in the Web UI so a previously distributed `ENROLL_KEY` cannot be replayed by an unauthorized device. You can also rotate or revoke any individual AP's `AP_TOKEN` from the **Access Points** table at any time.
+
+---
+
+## Security & Transport Limitations
+
+- **Central Server <-> AP Transport:** Always use `https://` in production (`--tls-cert` / `--tls-key`). `appgate-sync.sh` refuses plain `http://` unless `ALLOW_INSECURE_HTTP=1` is explicitly set for local lab testing.
+- **Grant API (`:8080`) HTTP Limitation:** The local `/cgi-bin/grant` and `/api/v1/grant` listener on the AP currently serves plain HTTP on the local Wi-Fi/LAN segment (`:8080`). On Wi-Fi networks, this traffic relies on WPA2/WPA3 L2 encryption and is not end-to-end TLS-encrypted to the AP daemon. For untrusted or shared L2 segments, prefer **HTTP CONNECT Proxy with TLS (`http_proxy_tls`)** or **Device Rules** (`nftables` MAC/IP policies). Native TLS on the Grant API is tracked on the roadmap.
 
 ---
 

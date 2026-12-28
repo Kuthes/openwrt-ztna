@@ -38,9 +38,11 @@ cargo build --release
 ## Production Installation Options
 
 ### 1. Zero-Touch Multi-AP Onboarding (`ENROLL_KEY`)
-1. Open **Access Points** in the Web UI and copy the **Zero-Touch AP Onboarding** `/etc/appgate-sync.conf` snippet (`CENTRAL_URL` + `ENROLL_KEY`).
-2. Every AP booted with that snippet calls `POST /api/v1/ap/enroll` with its hardware MAC and hostname, saves its own unique `AP_TOKEN`, and starts syncing config and OTA binary updates automatically.
-3. Optional: add a local DNS entry `appgate.local` pointing to the server IP so `CENTRAL_URL="http://appgate.local:8443"` works across all sites.
+1. Start `appgate-central` with `--tls-cert` and `--tls-key` (HTTPS is required in production so `ENROLL_KEY` and `AP_TOKEN` are never sent in plaintext).
+2. Open **Access Points** in the Web UI and copy the **Zero-Touch AP Onboarding** `/etc/appgate-sync.conf` snippet (`CENTRAL_URL` + `ENROLL_KEY`).
+3. Every AP booted with that snippet calls `POST /api/v1/ap/enroll` with its hardware MAC and hostname, saves its own unique 256-bit `AP_TOKEN` (`chmod 600 /etc/appgate-sync.conf`; only SHA-256 hashed on the server), and starts syncing config and OTA binary updates automatically.
+4. Click **Rotate Key** in **Access Points** after onboarding your APs to prevent replay of the `ENROLL_KEY`, and use **Rotate Token** / **Delete** on any AP row to revoke compromised AP tokens.
+5. `appgate-sync.sh` defaults to `https://appgate.local:8443` and refuses plain `http://` unless `ALLOW_INSECURE_HTTP=1` is explicitly set for local lab testing (`TLS_CA_CERT` is supported for private CAs).
 
 ### 2. Reboot Persistence (`procd` + OpenWrt ImageBuilder)
 - Copy `ap-agent/appgate-sync.init` to `/etc/init.d/appgate-sync` (`chmod +x`, `/etc/init.d/appgate-sync enable`) to run the agent under `procd` with automatic respawn.

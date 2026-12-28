@@ -14,14 +14,29 @@ set -u
 CONF="/etc/appgate-sync.conf"
 [ -f "$CONF" ] && . "$CONF"
 
-CENTRAL_URL="${CENTRAL_URL:-http://appgate.local:8443}"
+CENTRAL_URL="${CENTRAL_URL:-https://appgate.local:8443}"
 AP_TOKEN="${AP_TOKEN:-}"
 ENROLL_KEY="${ENROLL_KEY:-}"
+TLS_CA_CERT="${TLS_CA_CERT:-}"
+ALLOW_INSECURE_HTTP="${ALLOW_INSECURE_HTTP:-0}"
 INTERVAL="${INTERVAL:-30}"
 STATE_VER="/var/etc/appgate/config.version"
 RUNTIME_CONF="/var/etc/appgate/config.json"
 
 [ -n "$CENTRAL_URL" ] || { logger -t appgate-sync "CENTRAL_URL missing"; exit 1; }
+
+case "$CENTRAL_URL" in
+	http://*)
+		if [ "$ALLOW_INSECURE_HTTP" != "1" ]; then
+			logger -t appgate-sync "Refusing plain HTTP CENTRAL_URL ($CENTRAL_URL). Use https:// in production or set ALLOW_INSECURE_HTTP=1 for local lab testing."
+			exit 1
+		fi
+		logger -t appgate-sync "WARNING: using insecure HTTP transport ($CENTRAL_URL); lab mode only"
+		;;
+esac
+
+CURL_TLS_ARG=""
+[ -n "$TLS_CA_CERT" ] && [ -f "$TLS_CA_CERT" ] && CURL_TLS_ARG="--cacert $TLS_CA_CERT"
 
 # Zero-touch auto-enrollment when AP_TOKEN is empty and ENROLL_KEY is set
 if [ -z "$AP_TOKEN" ]; then
@@ -29,7 +44,7 @@ if [ -z "$AP_TOKEN" ]; then
 	AP_MAC=$(cat /sys/class/net/br-lan/address 2>/dev/null || cat /sys/class/net/eth0/address 2>/dev/null || echo "unknown-mac")
 	AP_HOST=$(uci -q get system.@system[0].hostname 2>/dev/null || hostname 2>/dev/null || echo "openwrt-ap")
 	while [ -z "$AP_TOKEN" ]; do
-		ERES=$(curl -sS -m 10 -X POST \
+		ERES=$(curl -sS -m 10 $CURL_TLS_ARG -X POST \
 			-H "Content-Type: application/json" \
 			-d "{\"enroll_key\":\"$ENROLL_KEY\",\"name\":\"$AP_HOST\",\"serial\":\"$AP_MAC\"}" \
 			"$CENTRAL_URL/api/v1/ap/enroll" 2>/dev/null || echo "")
@@ -40,6 +55,8 @@ if [ -z "$AP_TOKEN" ]; then
 				echo "CENTRAL_URL=\"$CENTRAL_URL\""
 				echo "AP_TOKEN=\"$AP_TOKEN\""
 				echo "INTERVAL=$INTERVAL"
+				[ -n "$TLS_CA_CERT" ] && echo "TLS_CA_CERT=\"$TLS_CA_CERT\""
+				[ "$ALLOW_INSECURE_HTTP" = "1" ] && echo "ALLOW_INSECURE_HTTP=1"
 			} > "$CONF"
 			chmod 600 "$CONF"
 			logger -t appgate-sync "zero-touch enrolled as $AP_HOST ($AP_MAC)"
@@ -85,7 +102,7 @@ while true; do
 		[ -x "$PROG" ] && CUR_SHA=$(sha256sum "$PROG" 2>/dev/null | awk '{print $1}')
 		BHDR=$(mktemp /tmp/ag-bhdr.XXXXXX)
 		BBODY=$(mktemp /tmp/ag-bin.XXXXXX)
-		BCODE=$(curl -sS -m 30 -D "$BHDR" -o "$BBODY" -w "%{http_code}" \
+		BCODE=$(curl -sS -m 30 $CURL_TLS_ARG -D "$BHDR" -o "$BBODY" -w "%{http_code}" \
 			-H "Authorization: Bearer $AP_TOKEN" \
 			-H "If-None-Match: \"$CUR_SHA\"" \
 			"$CENTRAL_URL/api/v1/ap/binary" 2>/dev/null || echo "000")
@@ -102,7 +119,7 @@ while true; do
 				fi
 				SHORT_SHA=$(echo "$GOT_SHA" | cut -c1-12)
 				logger -t appgate-sync "OTA updated appgated ($SHORT_SHA)"
-				curl -sS -m 5 -X POST \
+				curl -sS -m 5 $CURL_TLS_ARG -X POST \
 					-H "Authorization: Bearer $AP_TOKEN" \
 					-H "Content-Type: application/json" \
 					-d "{\"events\":[{\"level\":\"info\",\"kind\":\"sync\",\"message\":\"OTA updated appgated ($SHORT_SHA)\"}]}" \
@@ -119,7 +136,7 @@ while true; do
 
 	HDR=$(mktemp /tmp/ag-hdr.XXXXXX)
 	BODY=$(mktemp /tmp/ag-body.XXXXXX)
-	HTTP_CODE=$(curl -sS -m 10 -D "$HDR" -o "$BODY" -w "%{http_code}" \
+	HTTP_CODE=$(curl -sS -m 10 $CURL_TLS_ARG -D "$HDR" -o "$BODY" -w "%{http_code}" \
 		-H "Authorization: Bearer $AP_TOKEN" \
 		-H "If-None-Match: \"$CUR_VER\"" \
 		"$CENTRAL_URL/api/v1/ap/config" 2>/dev/null || echo "000")
@@ -146,7 +163,7 @@ while true; do
 			fi
 			conntrack -F 2>/dev/null || true
 			logger -t appgate-sync "applied config version $CUR_VER"
-			curl -sS -m 5 -X POST \
+			curl -sS -m 5 $CURL_TLS_ARG -X POST \
 				-H "Authorization: Bearer $AP_TOKEN" \
 				-H "Content-Type: application/json" \
 				-d "{\"events\":[{\"level\":\"info\",\"kind\":\"sync\",\"message\":\"applied config version $CUR_VER\"}]}" \
@@ -253,7 +270,7 @@ while true; do
 	# Send heartbeat + connected clients snapshot
 	G4=$(nft list set inet appgate allow4 2>/dev/null | grep -c '\.' || echo 0)
 	G5=$(nft list set inet appgate allow5 2>/dev/null | grep -c '\.' || echo 0)
-	curl -sS -m 5 -X POST \
+	curl -sS -m 5 $CURL_TLS_ARG -X POST \
 		-H "Authorization: Bearer $AP_TOKEN" \
 		-H "Content-Type: application/json" \
 		-d "{\"applied_version\":${CUR_VER:-0},\"active_grants4\":${G4:-0},\"active_grants5\":${G5:-0},\"clients\":${CLIENTS_JSON:-[]}}" \
@@ -422,7 +439,7 @@ while true; do
 		fi
 	done
 	if [ -n "$COMBINED_USAGE" ]; then
-		curl -sS -m 5 -X POST \
+		curl -sS -m 5 $CURL_TLS_ARG -X POST \
 			-H "Authorization: Bearer $AP_TOKEN" \
 			-H "Content-Type: application/json" \
 			-d "{\"usage\":[$COMBINED_USAGE]}" \
@@ -495,7 +512,7 @@ while true; do
 		}
 	')
 	if [ -n "$NEW_EVENTS_JSON" ]; then
-		curl -sS -m 5 -X POST \
+		curl -sS -m 5 $CURL_TLS_ARG -X POST \
 			-H "Authorization: Bearer $AP_TOKEN" \
 			-H "Content-Type: application/json" \
 			-d "{\"events\":$NEW_EVENTS_JSON}" \
