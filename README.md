@@ -4,6 +4,13 @@ An open-source, vendor-neutral **default-deny browser & single-application acces
 
 All forward traffic from wireless/LAN clients is **blocked by default** (`table inet appgate`, `hook forward priority -10`) except essential infrastructure (DNS, NTP, ICMP diagnostics, LAN/multicast). Only authenticated clients using the AppGate extensions, local helper, or host `app-agent` can open outbound connections—either directly via timed `nftables` grants (4-tuple or 5-tuple) or through the AP's authenticated SOCKS5 / HTTP CONNECT proxies, optionally restricted to a single application's domains/CIDRs/ports by **AP Policy Profiles**.
 
+## Documentation & Release Guides
+
+- **[OPENWRT_AP_REQUIREMENTS.md](OPENWRT_AP_REQUIREMENTS.md)** — Hardware, OpenWrt 23.05+ (`fw4`/`nftables`), CPU architecture, and network prerequisites
+- **[INSTALLATION_GUIDE.md](INSTALLATION_GUIDE.md)** — Step-by-step setup for Single-AP, Multi-AP Central Server (Zero-Touch), and OpenWrt ImageBuilder
+- **[RELEASE_NOTES.md](RELEASE_NOTES.md)** — `v0.1.0` highlights, binary artifacts, and checksum verification
+- **[central-server/README.md](central-server/README.md)** — Rust Central Server CLI flags, TLS/encryption options, and API reference
+
 ---
 
 ## Architecture Overview

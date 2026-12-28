@@ -1,0 +1,155 @@
+# AppGate Installation & Setup Guide
+
+Follow this guide to set up AppGate in three ways:
+- **Option A:** Single AP standalone setup (fastest for testing)
+- **Option B:** Central Server + Multiple APs with Zero-Touch Onboarding (recommended for pilot and customer sites)
+- **Option C:** Permanent OpenWrt Firmware Image (survives factory/reboot on small flash APs)
+
+Before starting, verify your AP meets [OPENWRT_AP_REQUIREMENTS.md](OPENWRT_AP_REQUIREMENTS.md).
+
+---
+
+## Option A: Single AP Quick Start (Standalone)
+
+Use this when testing one OpenWrt AP without Central Server.
+
+### Step 1: Download the AP binary
+Download the matching `appgated-linux-<arch>` binary from the GitHub Release (for example `appgated-linux-arm64` for `aarch64`) and verify its checksum against `SHA256SUMS.txt`.
+
+### Step 2: Copy files to the AP
+From your PC:
+
+```sh
+scp appgated-linux-arm64 root@<AP_IP>:/usr/bin/appgated
+scp ap/files/appgate.init root@<AP_IP>:/etc/init.d/appgate
+scp ap/files/appgate.config root@<AP_IP>:/etc/config/appgate
+```
+
+Or use the installer script from `ap/scripts/install.sh` (pass `--poc-defaults` for quick lab credentials `appgate` / `appgate123`).
+
+### Step 3: Enable and start `appgated` on the AP
+SSH into the AP (`ssh root@<AP_IP>`):
+
+```sh
+chmod +x /usr/bin/appgated /etc/init.d/appgate
+/etc/init.d/appgate enable
+/etc/init.d/appgate start
+```
+
+### Step 4: Verify it is running
+
+```sh
+curl -s http://127.0.0.1:8080/api/v1/health
+nft list table inet appgate
+```
+
+---
+
+## Option B: Central Server + Multi-AP Setup (Recommended for Sites)
+
+Use this to manage policies, accounts, connected clients, and activity logs for 1 or more APs from a web dashboard.
+
+### Part 1: Start AppGate Central Server (on Windows or Linux Mini-Box)
+
+1. Download `appgate-central` from the GitHub Release (or build from `central-server/` with `cargo build --release`).
+2. Start the server:
+
+**Windows (PowerShell):**
+```powershell
+.\appgate-central.exe --listen 0.0.0.0:8443 --db .\appgate.db --site-name "Default Site"
+```
+
+**Linux:**
+```sh
+./appgate-central --listen 0.0.0.0:8443 --db ./appgate.db --site-name "Default Site"
+```
+
+**Production Security Flags (Recommended):**
+```sh
+./appgate-central \
+  --listen 0.0.0.0:8443 \
+  --db ./appgate.db \
+  --site-name "Customer Site 1" \
+  --tls-cert /etc/appgate/server.crt \
+  --tls-key /etc/appgate/server.key \
+  --master-key "your-strong-secret-passphrase"
+```
+- `--tls-cert` and `--tls-key` enable native HTTPS and automatically turn on `--secure-cookies`.
+- `--master-key` (or `APPGATE_MASTER_KEY`) encrypts `accounts.password` at rest in SQLite using AES-256-GCM.
+
+3. Open `http://<SERVER_IP>:8443` (or `https://...` if TLS is enabled) in your browser.
+4. Check the server terminal output on first startup for the generated `admin` password (or set `APPGATE_ADMIN_PASS` beforehand).
+
+### Part 2: Onboard One or More APs (Zero-Touch)
+
+1. Log in to the AppGate Central Web UI and open the **Access Points** tab.
+2. Under **Zero-Touch AP Onboarding**, click **Copy Config** to copy the site's `ENROLL_KEY` snippet.
+3. On each AP (`ssh root@<AP_IP>`):
+   - Install `/usr/bin/appgated` (from Option A, Step 2).
+   - Extract `appgate-ap-agent-v0.1.0.tar.gz` and install the sync script + `procd` init service:
+     ```sh
+     cp appgate-sync.sh /usr/bin/appgate-sync.sh
+     cp appgate-sync.init /etc/init.d/appgate-sync
+     chmod +x /usr/bin/appgate-sync.sh /etc/init.d/appgate-sync
+     ```
+   - Create `/etc/appgate-sync.conf` using the copied snippet (set `CENTRAL_URL` to your server IP if `appgate.local` is not configured in DNS):
+     ```sh
+     cat <<'EOF' > /etc/appgate-sync.conf
+     CENTRAL_URL=http://<SERVER_IP>:8443
+     ENROLL_KEY=<SITE_ENROLL_KEY>
+     POLL_INTERVAL=15
+     CONFIG_PATH=/etc/appgated/config.json
+     APPGATED_BIN=/usr/bin/appgated
+     STATE_DIR=/tmp/appgate-sync
+     EOF
+     ```
+   - Enable and start the sync service:
+     ```sh
+     /etc/init.d/appgate-sync enable
+     /etc/init.d/appgate-sync start
+     ```
+4. Within 15 seconds, the AP auto-enrolls with the Central Server, saves its unique `AP_TOKEN` into `/etc/appgate-sync.conf`, downloads its policy config, and appears **Online** in the Web UI.
+
+---
+
+## Option C: Permanent OpenWrt Firmware Image (ImageBuilder)
+
+For production deployments where APs must survive reboots and resets without manual SSH setup:
+
+1. Download the OpenWrt ImageBuilder archive for your AP target (from `downloads.openwrt.org`).
+2. Prepare a `/etc/appgate-sync.conf` file containing `CENTRAL_URL` and your site `ENROLL_KEY`.
+3. Run [build-openwrt-image.sh](ap/scripts/build-openwrt-image.sh):
+   ```sh
+   IMAGEBUILDER_DIR=/path/to/openwrt-imagebuilder \
+   PROFILE=<your-ap-profile> \
+   APPGATED_BIN=/path/to/appgated-linux-arm64 \
+   SYNC_CONF=/path/to/appgate-sync.conf \
+   ./ap/scripts/build-openwrt-image.sh
+   ```
+4. Flash the resulting `*sysupgrade.bin` image onto your APs. On first boot, each AP automatically joins the Central Server.
+
+---
+
+## Client Setup (Browser or Device Rules)
+
+### 1. Browser Extension (Firefox / Chrome / Edge / Brave)
+1. Download `appgate-extensions-v0.1.0.zip`.
+   - **Firefox:** Load `appgate-firefox-mv2.xpi` (or `about:debugging` temporary add-on for testing).
+   - **Chrome / Edge / Brave:** Unzip `appgate-chromium-mv3.zip`, open `chrome://extensions`, enable **Developer mode**, and click **Load unpacked**.
+2. Open the extension popup, enter the AP IP (usually the Wi-Fi gateway IP, e.g. `192.168.1.1`) and your account credentials, and choose **HTTP Proxy** or **Grant** mode.
+3. Apply browser hardening configs from `browser-prefs/` (`firefox-user.js` or `chromium-policies.json`) so QUIC/HTTP3 and DNS-over-HTTPS do not bypass the proxy.
+
+### 2. Extensionless Devices (Mobile Phones, Laptops via Device Rules)
+- In the Central Server UI, open **Clients**, find the connected device by MAC/IP/Hostname, and assign one or more **Policies / Application Categories**.
+- The AP syncs the updated rules within `POLL_INTERVAL` (default 15 seconds) and allows only the selected apps/domains for that device while blocking all other traffic.
+
+---
+
+## Quick Troubleshooting
+
+| Symptom | What to Check |
+| :--- | :--- |
+| **AP shows Offline in UI** | Check `cat /tmp/appgate-sync.log` on the AP and verify `curl -s http://<SERVER_IP>:8443/health` succeeds from the AP. |
+| **Client cannot load any website** | Verify `table inet appgate` is loaded (`nft list table inet appgate`), and check if the client is using QUIC/DoH (disable QUIC/DoH or use `browser-prefs/`). |
+| **AP loses AppGate after reboot** | Make sure `appgated` is in `/usr/bin/appgated` (not `/tmp/appgated`) and `/etc/init.d/appgate-sync enable` was run. |
+| **Windows/Android shows "No Internet" even when allowed** | Ensure captive-portal/connectivity-check endpoints are allowed in your site policy or default infrastructure rules. |
