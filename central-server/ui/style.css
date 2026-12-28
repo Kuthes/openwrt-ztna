@@ -1176,6 +1176,117 @@ tbody tr:last-child td {
   font-variant-numeric: tabular-nums;
 }
 
+/* ---------- Expandable Device Usage Accordion ---------- */
+.usage-device-item {
+  border: 1px solid var(--border);
+  border-radius: var(--r-control);
+  background: var(--surface);
+  overflow: hidden;
+}
+
+.usage-device-trigger {
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+  width: 100%;
+  padding: 10px 12px;
+  background: transparent;
+  border: none;
+  text-align: left;
+  color: var(--text);
+  font-family: var(--font-sans);
+  transition: background 0.14s ease;
+}
+
+.usage-device-trigger:hover {
+  background: var(--surface-subtle);
+}
+
+.usage-chev {
+  width: 15px;
+  height: 15px;
+  color: var(--muted);
+  flex-shrink: 0;
+  transition: transform 0.16s ease;
+}
+
+.usage-device-item.open .usage-chev {
+  transform: rotate(90deg);
+  color: var(--text);
+}
+
+.usage-device-detail {
+  border-top: 1px solid var(--border);
+  background: var(--surface-subtle);
+  padding: 14px;
+  display: flex;
+  flex-direction: column;
+  gap: 14px;
+}
+
+.detail-grid {
+  display: grid;
+  grid-template-columns: repeat(3, minmax(0, 1fr));
+  gap: 12px;
+}
+
+.detail-box {
+  background: var(--surface);
+  border: 1px solid var(--border);
+  border-radius: var(--r-control);
+  padding: 10px 12px;
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+}
+
+.detail-box-head {
+  display: flex;
+  align-items: center;
+  gap: 7px;
+  font-size: 12px;
+  font-weight: 600;
+  color: var(--text-2);
+}
+
+.detail-box-head svg {
+  width: 14px;
+  height: 14px;
+  color: var(--muted);
+  flex-shrink: 0;
+}
+
+.detail-mini-list {
+  list-style: none;
+  margin: 0;
+  padding: 0;
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+}
+
+.detail-mini-row {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+  font-size: 12px;
+}
+
+.detail-log-wrap {
+  background: var(--surface);
+  border: 1px solid var(--border);
+  border-radius: var(--r-control);
+  max-height: 220px;
+  overflow: auto;
+}
+
+@media (max-width: 980px) {
+  .detail-grid {
+    grid-template-columns: 1fr;
+  }
+}
+
 @media (max-width: 980px) {
   .metric-strip {
     grid-template-columns: repeat(2, minmax(0, 1fr));
@@ -1711,6 +1822,117 @@ tbody tr:last-child td {
   color: var(--muted);
   margin-top: 4px;
   font-variant-numeric: tabular-nums;
+}
+
+/* ---------- Expandable Device Usage Accordion ---------- */
+.usage-device-item {
+  border: 1px solid var(--border);
+  border-radius: var(--r-control);
+  background: var(--surface);
+  overflow: hidden;
+}
+
+.usage-device-trigger {
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+  width: 100%;
+  padding: 10px 12px;
+  background: transparent;
+  border: none;
+  text-align: left;
+  color: var(--text);
+  font-family: var(--font-sans);
+  transition: background 0.14s ease;
+}
+
+.usage-device-trigger:hover {
+  background: var(--surface-subtle);
+}
+
+.usage-chev {
+  width: 15px;
+  height: 15px;
+  color: var(--muted);
+  flex-shrink: 0;
+  transition: transform 0.16s ease;
+}
+
+.usage-device-item.open .usage-chev {
+  transform: rotate(90deg);
+  color: var(--text);
+}
+
+.usage-device-detail {
+  border-top: 1px solid var(--border);
+  background: var(--surface-subtle);
+  padding: 14px;
+  display: flex;
+  flex-direction: column;
+  gap: 14px;
+}
+
+.detail-grid {
+  display: grid;
+  grid-template-columns: repeat(3, minmax(0, 1fr));
+  gap: 12px;
+}
+
+.detail-box {
+  background: var(--surface);
+  border: 1px solid var(--border);
+  border-radius: var(--r-control);
+  padding: 10px 12px;
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+}
+
+.detail-box-head {
+  display: flex;
+  align-items: center;
+  gap: 7px;
+  font-size: 12px;
+  font-weight: 600;
+  color: var(--text-2);
+}
+
+.detail-box-head svg {
+  width: 14px;
+  height: 14px;
+  color: var(--muted);
+  flex-shrink: 0;
+}
+
+.detail-mini-list {
+  list-style: none;
+  margin: 0;
+  padding: 0;
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+}
+
+.detail-mini-row {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+  font-size: 12px;
+}
+
+.detail-log-wrap {
+  background: var(--surface);
+  border: 1px solid var(--border);
+  border-radius: var(--r-control);
+  max-height: 220px;
+  overflow: auto;
+}
+
+@media (max-width: 980px) {
+  .detail-grid {
+    grid-template-columns: 1fr;
+  }
 }
 
 @media (max-width: 980px) {

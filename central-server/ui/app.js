@@ -16,6 +16,7 @@
     dashApView: "fleet",
     dashUserView: "users",
     dashUsageView: "device",
+    expandedDeviceKey: null,
   };
 
   const $ = (id) => document.getElementById(id);
@@ -740,6 +741,137 @@
     toast(`Exported ${enriched.length} usage records as CSV`);
   }
 
+  function parseEventDetail(msg) {
+    const text = String(msg || "");
+    const arrow = text.match(/->\s*([^\s]+)\s+([A-Z]+):(\d+)/i);
+    if (arrow) {
+      return {
+        dest: arrow[1],
+        proto: arrow[2].toUpperCase(),
+        port: Number(arrow[3]),
+      };
+    }
+    const host = extractHostFromMsg(text);
+    return { dest: host || "-", proto: "-", port: null };
+  }
+
+  function formatProtoLabel(proto, port) {
+    if (!proto || proto === "-") return "Other";
+    const map = { 443: "HTTPS", 80: "HTTP", 53: "DNS", 853: "DoT", 123: "NTP", 5228: "FCM/Push" };
+    const tag = port && map[port] ? ` (${map[port]})` : "";
+    return port ? `${proto}/${port}${tag}` : proto;
+  }
+
+  function renderDeviceDrilldownHtml(r) {
+    const mac = String(r.mac || "").toLowerCase();
+    const ip = String(r.ip || "").toLowerCase();
+    const appRows = state.usage.filter((u) => {
+      if (u.app_name === "Wi-Fi Total") return false;
+      const uMac = String(u.client_mac || "").toLowerCase();
+      const uIp = String(u.client_ip || "").toLowerCase();
+      return (mac && uMac === mac) || (ip && uIp === ip);
+    });
+
+    const devEvents = state.events.filter((e) => {
+      const m = String(e.message || "").toLowerCase();
+      return (mac && m.includes(mac)) || (ip && m.includes(ip));
+    });
+
+    const protoMap = new Map();
+    const blockedMap = new Map();
+    for (const e of devEvents) {
+      const d = parseEventDetail(e.message);
+      const pLabel = formatProtoLabel(d.proto, d.port);
+      if (!protoMap.has(pLabel)) protoMap.set(pLabel, { label: pLabel, allow: 0, block: 0 });
+      const pr = protoMap.get(pLabel);
+      if (e.kind === "allow") pr.allow += 1;
+      else if (isBlockEvent(e)) {
+        pr.block += 1;
+        if (d.dest && d.dest !== "-") {
+          blockedMap.set(d.dest, (blockedMap.get(d.dest) || 0) + 1);
+        }
+      }
+    }
+
+    const topProtos = [...protoMap.values()].sort((a, b) => (b.allow + b.block) - (a.allow + a.block)).slice(0, 6);
+    const topBlocked = [...blockedMap.entries()].sort((a, b) => b[1] - a[1]).slice(0, 6);
+
+    const appHtml = appRows.length
+      ? appRows
+          .slice(0, 6)
+          .map((a) => `<li class="detail-mini-row"><span class="dest-host">${esc(a.app_name)}</span><span class="mono num muted">${toMb(a.rx_bytes + a.tx_bytes).toFixed(2)} MB</span></li>`)
+          .join("")
+      : `<li class="detail-mini-row"><span class="muted small">No per-app breakdown yet (Wi-Fi Total: ${fmtMb(r.total)})</span></li>`;
+
+    const protoHtml = topProtos.length
+      ? topProtos
+          .map((p) => `<li class="detail-mini-row"><span class="mono">${esc(p.label)}</span><span class="num muted">${p.allow} ok / ${p.block} blk</span></li>`)
+          .join("")
+      : `<li class="detail-mini-row"><span class="muted small">No protocol events logged yet</span></li>`;
+
+    const blockedHtml = topBlocked.length
+      ? topBlocked
+          .map(([dest, cnt]) => `<li class="detail-mini-row"><span class="dest-host">${esc(dest)}</span><span class="badge badge-off num">${cnt}</span></li>`)
+          .join("")
+      : `<li class="detail-mini-row"><span class="muted small">No blocked destinations logged</span></li>`;
+
+    const logsHtml = devEvents.length
+      ? devEvents
+          .slice(0, 20)
+          .map((e) => {
+            const d = parseEventDetail(e.message);
+            const kCls = e.kind === "allow" ? "badge-ok" : isBlockEvent(e) ? "badge-off" : "badge-info";
+            return `<tr>
+              <td class="muted num">${fmtTime(e.ts)}</td>
+              <td><span class="badge ${kCls}">${esc(e.kind)}</span></td>
+              <td class="mono">${esc(formatProtoLabel(d.proto, d.port))}</td>
+              <td class="mono">${esc(d.dest !== "-" ? d.dest : e.message)}</td>
+            </tr>`;
+          })
+          .join("")
+      : `<tr><td colspan="4" class="empty-cell">No activity logs recorded for this device yet.</td></tr>`;
+
+    return `
+      <div class="usage-device-detail">
+        <div class="detail-grid">
+          <div class="detail-box">
+            <div class="detail-box-head">
+              <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.75" aria-hidden="true"><circle cx="12" cy="12" r="9"/><path d="M3.6 9h16.8M3.6 15h16.8M12 3a14 14 0 0 1 0 18M12 3a14 14 0 0 0 0 18"/></svg>
+              <span>Applications &amp; Websites (MB)</span>
+            </div>
+            <ul class="detail-mini-list">${appHtml}</ul>
+          </div>
+          <div class="detail-box">
+            <div class="detail-box-head">
+              <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.75" aria-hidden="true"><path d="M4 17l6-6 4 4 6-6"/><path d="M14 7h6v6"/></svg>
+              <span>Protocols &amp; Ports</span>
+            </div>
+            <ul class="detail-mini-list">${protoHtml}</ul>
+          </div>
+          <div class="detail-box">
+            <div class="detail-box-head">
+              <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.75" aria-hidden="true"><path d="M12 3l7 3v6c0 5-3.5 8-7 9-3.5-1-7-4-7-9V6l7-3z"/><path d="M9.5 9.5l5 5M14.5 9.5l-5 5"/></svg>
+              <span>Blocked Destinations</span>
+            </div>
+            <ul class="detail-mini-list">${blockedHtml}</ul>
+          </div>
+        </div>
+        <div class="detail-log-wrap">
+          <table>
+            <thead>
+              <tr>
+                <th>Time</th>
+                <th>Action</th>
+                <th>Protocol</th>
+                <th>Destination / Website</th>
+              </tr>
+            </thead>
+            <tbody>${logsHtml}</tbody>
+          </table>
+        </div>
+      </div>`;
+  }
+
   function renderUsageReport() {
     const root = $("usage-report-body");
     const desc = $("usage-report-desc");
@@ -790,14 +922,25 @@
 
     const byKey = new Map();
     if (state.dashUsageView === "device") {
-      if (desc) desc.textContent = "Total download and upload volume (MB) grouped by client device.";
+      if (desc) desc.textContent = "Total download and upload volume (MB) per device. Click a device to inspect apps, protocols, and blocked logs.";
       for (const u of state.usage) {
-        // Prefer per-app sum if proxy records exist for this client; otherwise use Wi-Fi Total so we don't double-count
         const key = u.client_mac || u.client_ip || u.device_name || "unknown";
         if (!byKey.has(key)) {
-          byKey.set(key, { label: u.device_name || key, wifiRx: 0, wifiTx: 0, appRx: 0, appTx: 0, apps: new Set() });
+          byKey.set(key, {
+            key,
+            label: u.device_name || key,
+            mac: u.client_mac || "",
+            ip: u.client_ip || "",
+            wifiRx: 0,
+            wifiTx: 0,
+            appRx: 0,
+            appTx: 0,
+            apps: new Set(),
+          });
         }
         const row = byKey.get(key);
+        if (!row.mac && u.client_mac) row.mac = u.client_mac;
+        if (!row.ip && u.client_ip) row.ip = u.client_ip;
         if (u.app_name === "Wi-Fi Total") {
           row.wifiRx += Number(u.rx_bytes || 0);
           row.wifiTx += Number(u.tx_bytes || 0);
@@ -811,7 +954,7 @@
         .map((r) => {
           const rx = r.wifiRx > 0 ? r.wifiRx : r.appRx;
           const tx = r.wifiTx > 0 ? r.wifiTx : r.appTx;
-          return { label: r.label, rx, tx, total: rx + tx, sub: r.apps.size ? `${r.apps.size} app${r.apps.size === 1 ? "" : "s"}` : "Wi-Fi total" };
+          return { ...r, rx, tx, total: rx + tx, sub: r.apps.size ? `${r.apps.size} app${r.apps.size === 1 ? "" : "s"}` : "Wi-Fi total" };
         })
         .sort((a, b) => b.total - a.total)
         .slice(0, 8);
@@ -826,19 +969,34 @@
             .map((r) => {
               const dPct = Math.round((r.rx / maxVal) * 100);
               const uPct = Math.round((r.tx / maxVal) * 100);
-              return `<div class="hbar-row" title="${esc(r.label)}: ${fmtMb(r.rx)} down, ${fmtMb(r.tx)} up">
-                <div class="hbar-meta">
-                  <span class="hbar-label"><span class="hbar-label-text">${esc(r.label)}</span><span class="muted small">(${r.sub})</span></span>
-                  <span class="hbar-nums">${toMb(r.rx).toFixed(2)} down · ${toMb(r.tx).toFixed(2)} up · <strong>${fmtMb(r.total)}</strong></span>
-                </div>
-                <div class="hbar-track">
-                  <div class="hbar-fill-allow" style="width:${dPct}%"></div>
-                  <div class="hbar-fill-warn" style="width:${uPct}%"></div>
-                </div>
+              const isOpen = state.expandedDeviceKey === r.key;
+              return `<div class="usage-device-item ${isOpen ? "open" : ""}">
+                <button class="usage-device-trigger" type="button" data-device-key="${esc(r.key)}" aria-expanded="${isOpen}">
+                  <div class="hbar-meta" style="width:100%">
+                    <span class="hbar-label">
+                      <svg class="usage-chev" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" aria-hidden="true"><path d="M9 18l6-6-6-6"/></svg>
+                      <span class="hbar-label-text">${esc(r.label)}</span>
+                      <span class="muted small">(${r.sub})</span>
+                    </span>
+                    <span class="hbar-nums">${toMb(r.rx).toFixed(2)} down · ${toMb(r.tx).toFixed(2)} up · <strong>${fmtMb(r.total)}</strong></span>
+                  </div>
+                  <div class="hbar-track">
+                    <div class="hbar-fill-allow" style="width:${dPct}%"></div>
+                    <div class="hbar-fill-warn" style="width:${uPct}%"></div>
+                  </div>
+                </button>
+                ${isOpen ? renderDeviceDrilldownHtml(r) : ""}
               </div>`;
             })
             .join("")}
         </div>`;
+      root.querySelectorAll(".usage-device-trigger").forEach((btn) => {
+        btn.onclick = () => {
+          const k = btn.dataset.deviceKey;
+          state.expandedDeviceKey = state.expandedDeviceKey === k ? null : k;
+          renderUsageReport();
+        };
+      });
       return;
     }
 
