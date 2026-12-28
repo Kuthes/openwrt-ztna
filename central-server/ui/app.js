@@ -142,17 +142,13 @@
       state.siteId = state.sites[0].id;
     }
     const sel = $("site-select");
-    const pill = $("site-pill");
     if (state.sites.length > 1) {
       sel.innerHTML = state.sites
         .map((s) => `<option value="${s.id}" ${s.id === state.siteId ? "selected" : ""}>${esc(s.name)}</option>`)
         .join("");
       sel.classList.remove("hidden");
-      pill.classList.add("hidden");
     } else {
       sel.classList.add("hidden");
-      pill.textContent = state.sites[0].name;
-      pill.classList.remove("hidden");
     }
     await refreshAll();
   }
