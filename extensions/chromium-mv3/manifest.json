@@ -1,0 +1,25 @@
+{
+  "manifest_version": 3,
+  "name": "AppGate Community (MV3 Proxy / Helper)",
+  "version": "1.0.0",
+  "description": "OpenWrt AppGate client for Chrome, Edge, and Brave: AP HTTP CONNECT Proxy and Local 5-Tuple Helper.",
+  "permissions": [
+    "proxy",
+    "storage",
+    "webRequest",
+    "webRequestAuthProvider",
+    "alarms",
+    "tabs",
+    "privacy"
+  ],
+  "host_permissions": [
+    "<all_urls>"
+  ],
+  "background": {
+    "service_worker": "background.js"
+  },
+  "action": {
+    "default_title": "AppGate Community",
+    "default_popup": "popup.html"
+  }
+}

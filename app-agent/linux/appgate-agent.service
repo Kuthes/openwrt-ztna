@@ -1,0 +1,21 @@
+[Unit]
+Description=AppGate Single-App Enforcer Agent
+After=network-online.target
+Wants=network-online.target
+
+[Service]
+Type=simple
+User=root
+Group=root
+ExecStart=/usr/bin/python3 /opt/appgate-agent/app_agent.py --config /etc/appgate-agent/config.json
+ExecStopPost=-/usr/sbin/nft delete table inet appgate_local
+Restart=always
+RestartSec=3
+RuntimeDirectory=appgate-agent
+RuntimeDirectoryMode=0755
+CapabilityBoundingSet=CAP_NET_ADMIN CAP_NET_RAW CAP_SYS_PTRACE CAP_DAC_READ_SEARCH
+AmbientCapabilities=CAP_NET_ADMIN CAP_NET_RAW CAP_SYS_PTRACE CAP_DAC_READ_SEARCH
+NoNewPrivileges=true
+
+[Install]
+WantedBy=multi-user.target

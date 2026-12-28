@@ -1,0 +1,336 @@
+#!/bin/sh
+# OpenWrt AP pull-sync agent for AppGate Central Server (Phase 1 ETag sync).
+#
+# Configure /etc/appgate-sync.conf:
+#   CENTRAL_URL="http://<central-server>:8443"
+#   AP_TOKEN="<token-from-ui>"
+#   INTERVAL=30
+#
+# Run in background or via cron/procd:
+#   sh /usr/bin/appgate-sync.sh
+
+set -u
+
+CONF="/etc/appgate-sync.conf"
+[ -f "$CONF" ] && . "$CONF"
+
+CENTRAL_URL="${CENTRAL_URL:-http://appgate.local:8443}"
+AP_TOKEN="${AP_TOKEN:-}"
+ENROLL_KEY="${ENROLL_KEY:-}"
+INTERVAL="${INTERVAL:-30}"
+STATE_VER="/var/etc/appgate/config.version"
+RUNTIME_CONF="/var/etc/appgate/config.json"
+
+[ -n "$CENTRAL_URL" ] || { logger -t appgate-sync "CENTRAL_URL missing"; exit 1; }
+
+# Zero-touch auto-enrollment when AP_TOKEN is empty and ENROLL_KEY is set
+if [ -z "$AP_TOKEN" ]; then
+	[ -n "$ENROLL_KEY" ] || { logger -t appgate-sync "AP_TOKEN and ENROLL_KEY both missing"; exit 1; }
+	AP_MAC=$(cat /sys/class/net/br-lan/address 2>/dev/null || cat /sys/class/net/eth0/address 2>/dev/null || echo "unknown-mac")
+	AP_HOST=$(uci -q get system.@system[0].hostname 2>/dev/null || hostname 2>/dev/null || echo "openwrt-ap")
+	while [ -z "$AP_TOKEN" ]; do
+		ERES=$(curl -sS -m 10 -X POST \
+			-H "Content-Type: application/json" \
+			-d "{\"enroll_key\":\"$ENROLL_KEY\",\"name\":\"$AP_HOST\",\"serial\":\"$AP_MAC\"}" \
+			"$CENTRAL_URL/api/v1/ap/enroll" 2>/dev/null || echo "")
+		NEW_TOK=$(printf '%s' "$ERES" | sed -n 's/.*"ap_token":"\([^"]*\)".*/\1/p')
+		if [ -n "$NEW_TOK" ]; then
+			AP_TOKEN="$NEW_TOK"
+			{
+				echo "CENTRAL_URL=\"$CENTRAL_URL\""
+				echo "AP_TOKEN=\"$AP_TOKEN\""
+				echo "INTERVAL=$INTERVAL"
+			} > "$CONF"
+			chmod 600 "$CONF"
+			logger -t appgate-sync "zero-touch enrolled as $AP_HOST ($AP_MAC)"
+			break
+		fi
+		logger -t appgate-sync "zero-touch enroll failed; retrying in ${INTERVAL}s"
+		sleep "$INTERVAL"
+	done
+fi
+
+find_appgated() {
+	if [ -x /usr/sbin/appgated ]; then
+		echo /usr/sbin/appgated
+	elif [ -x /tmp/appgated ]; then
+		echo /tmp/appgated
+	else
+		return 1
+	fi
+}
+
+mkdir -p /var/etc/appgate
+LOOP_COUNT=0
+
+# Ensure dnsmasq logs queries to /tmp/dnsmasq.log so wildcard DNS learning stays active
+if command -v uci >/dev/null 2>&1; then
+	if [ "$(uci -q get dhcp.@dnsmasq[0].logqueries)" != "1" ] || [ "$(uci -q get dhcp.@dnsmasq[0].logfacility)" != "/tmp/dnsmasq.log" ]; then
+		uci set dhcp.@dnsmasq[0].logqueries='1'
+		uci set dhcp.@dnsmasq[0].logfacility='/tmp/dnsmasq.log'
+		uci commit dhcp
+		/etc/init.d/dnsmasq restart >/dev/null 2>&1 || true
+	fi
+fi
+
+while true; do
+	LOOP_COUNT=$((LOOP_COUNT + 1))
+	CUR_VER="0"
+	[ -f "$STATE_VER" ] && CUR_VER=$(cat "$STATE_VER" 2>/dev/null || echo "0")
+
+	# OTA binary auto-update check (on boot and every 4th loop ~60s)
+	PROG=$(find_appgated 2>/dev/null || echo "/tmp/appgated")
+	if [ "$LOOP_COUNT" -eq 1 ] || [ $((LOOP_COUNT % 4)) -eq 0 ]; then
+		CUR_SHA=""
+		[ -x "$PROG" ] && CUR_SHA=$(sha256sum "$PROG" 2>/dev/null | awk '{print $1}')
+		BHDR=$(mktemp /tmp/ag-bhdr.XXXXXX)
+		BBODY=$(mktemp /tmp/ag-bin.XXXXXX)
+		BCODE=$(curl -sS -m 30 -D "$BHDR" -o "$BBODY" -w "%{http_code}" \
+			-H "Authorization: Bearer $AP_TOKEN" \
+			-H "If-None-Match: \"$CUR_SHA\"" \
+			"$CENTRAL_URL/api/v1/ap/binary" 2>/dev/null || echo "000")
+		if [ "$BCODE" = "200" ]; then
+			EXP_SHA=$(grep -i '^x-appgate-sha256:' "$BHDR" | tr -d '\r ' | cut -d: -f2)
+			GOT_SHA=$(sha256sum "$BBODY" 2>/dev/null | awk '{print $1}')
+			chmod +x "$BBODY"
+			if [ -n "$EXP_SHA" ] && [ "$EXP_SHA" = "$GOT_SHA" ] && "$BBODY" -version >/dev/null 2>&1; then
+				killall appgated 2>/dev/null || true
+				sleep 1
+				mv -f "$BBODY" "$PROG"
+				if [ -f "$RUNTIME_CONF" ]; then
+					("$PROG" -config "$RUNTIME_CONF" >/tmp/appgated.log 2>&1 </dev/null &)
+				fi
+				SHORT_SHA=$(echo "$GOT_SHA" | cut -c1-12)
+				logger -t appgate-sync "OTA updated appgated ($SHORT_SHA)"
+				curl -sS -m 5 -X POST \
+					-H "Authorization: Bearer $AP_TOKEN" \
+					-H "Content-Type: application/json" \
+					-d "{\"events\":[{\"level\":\"info\",\"kind\":\"sync\",\"message\":\"OTA updated appgated ($SHORT_SHA)\"}]}" \
+					"$CENTRAL_URL/api/v1/ap/events" >/dev/null 2>&1 || true
+			else
+				logger -t appgate-sync "OTA binary verification failed; keeping existing binary"
+				rm -f "$BBODY"
+			fi
+		else
+			rm -f "$BBODY"
+		fi
+		rm -f "$BHDR"
+	fi
+
+	HDR=$(mktemp /tmp/ag-hdr.XXXXXX)
+	BODY=$(mktemp /tmp/ag-body.XXXXXX)
+	HTTP_CODE=$(curl -sS -m 10 -D "$HDR" -o "$BODY" -w "%{http_code}" \
+		-H "Authorization: Bearer $AP_TOKEN" \
+		-H "If-None-Match: \"$CUR_VER\"" \
+		"$CENTRAL_URL/api/v1/ap/config" 2>/dev/null || echo "000")
+
+	if [ "$HTTP_CODE" = "200" ]; then
+		NEW_VER=$(grep -i '^etag:' "$HDR" | tr -d '\r"' | awk '{print $2}')
+		PROG=$(find_appgated 2>/dev/null || echo "")
+		VALID=1
+		if [ -n "$PROG" ]; then
+			"$PROG" -config "$BODY" -print-nft >/dev/null 2>&1 || VALID=0
+		else
+			jsonfilter -i "$BODY" -e '@.tuple_mode' >/dev/null 2>&1 || VALID=0
+		fi
+		if [ "$VALID" -eq 1 ]; then
+			chmod 600 "$BODY"
+			mv -f "$BODY" "$RUNTIME_CONF"
+			[ -n "$NEW_VER" ] && echo "$NEW_VER" > "$STATE_VER"
+			CUR_VER="${NEW_VER:-$CUR_VER}"
+			# Restart appgated with the new config & flush stale conntrack flows for immediate revocation
+			if [ -n "$PROG" ]; then
+				killall appgated 2>/dev/null || true
+				sleep 1
+				"$PROG" -config "$RUNTIME_CONF" >/tmp/appgated.log 2>&1 &
+			fi
+			conntrack -F 2>/dev/null || true
+			logger -t appgate-sync "applied config version $CUR_VER"
+			curl -sS -m 5 -X POST \
+				-H "Authorization: Bearer $AP_TOKEN" \
+				-H "Content-Type: application/json" \
+				-d "{\"events\":[{\"level\":\"info\",\"kind\":\"sync\",\"message\":\"applied config version $CUR_VER\"}]}" \
+				"$CENTRAL_URL/api/v1/ap/events" >/dev/null 2>&1 || true
+		else
+			logger -t appgate-sync "received invalid config JSON; keeping version $CUR_VER"
+			rm -f "$BODY"
+		fi
+	else
+		rm -f "$BODY"
+	fi
+	rm -f "$HDR"
+
+	# Collect connected Wi-Fi clients (mac, ip, rssi, hostname, ssid, bssid, band)
+	CLIENTS_JSON=$(awk '
+		function json_esc(s) {
+			gsub(/\\/, "\\\\", s)
+			gsub(/"/, "\\\"", s)
+			return s
+		}
+		BEGIN {
+			# Load DHCP leases: ts mac ip hostname clientid
+			while ((getline line < "/tmp/dhcp.leases") > 0) {
+				n = split(line, f, " ")
+				if (n >= 4) {
+					m = tolower(f[2])
+					dhcp_ip[m] = f[3]
+					if (f[4] != "*" && f[4] != "") dhcp_host[m] = f[4]
+				}
+			}
+			close("/tmp/dhcp.leases")
+
+			# Load ARP table as IP fallback
+			while ((getline line < "/proc/net/arp") > 0) {
+				n = split(line, f, " ")
+				if (n >= 4 && f[4] ~ /:/ && f[4] != "00:00:00:00:00:00") {
+					m = tolower(f[4])
+					if (!(m in dhcp_ip)) dhcp_ip[m] = f[1]
+				}
+			}
+			close("/proc/net/arp")
+
+			# Discover wireless AP interfaces via iw dev
+			cmd = "iw dev 2>/dev/null"
+			while ((cmd | getline line) > 0) {
+				if (line ~ /Interface /) {
+					split(line, f, " ")
+					ifaces[++nif] = f[2]
+				}
+			}
+			close(cmd)
+
+			out = ""
+			for (i = 1; i <= nif; i++) {
+				iface = ifaces[i]
+				ssid = ""; bssid = ""; band = ""
+				icmd = "iw dev " iface " info 2>/dev/null"
+				while ((icmd | getline iline) > 0) {
+					if (iline ~ /^[ \t]*ssid /) {
+						sub(/^[ \t]*ssid /, "", iline); ssid = iline
+					} else if (iline ~ /^[ \t]*addr /) {
+						split(iline, f, " "); bssid = tolower(f[2])
+					} else if (iline ~ /channel [0-9]+ \([0-9]+ MHz\)/) {
+						match(iline, /\([0-9]+ MHz\)/)
+						freq = substr(iline, RSTART+1, RLENGTH-6) + 0
+						if (freq >= 5925) band = "6 GHz"
+						else if (freq >= 4900) band = "5 GHz"
+						else if (freq >= 2400) band = "2.4 GHz"
+					}
+				}
+				close(icmd)
+
+				mac = ""; rssi = ""
+				scmd = "iw dev " iface " station dump 2>/dev/null"
+				while ((scmd | getline sline) > 0) {
+					if (sline ~ /^Station /) {
+						if (mac != "") {
+							ip = (mac in dhcp_ip) ? dhcp_ip[mac] : ""
+							host = (mac in dhcp_host) ? dhcp_host[mac] : ""
+							entry = "{\"mac\":\"" json_esc(mac) "\",\"ip\":\"" json_esc(ip) "\""
+							if (rssi != "") entry = entry ",\"rssi\":" rssi
+							entry = entry ",\"hostname\":\"" json_esc(host) "\",\"ssid\":\"" json_esc(ssid) "\",\"bssid\":\"" json_esc(bssid) "\",\"band\":\"" json_esc(band) "\"}"
+							out = (out == "") ? entry : out "," entry
+						}
+						split(sline, f, " "); mac = tolower(f[2]); rssi = ""
+					} else if (sline ~ /^[ \t]*signal:[ \t]+/) {
+						split(sline, f, " "); rssi = f[2] + 0
+					}
+				}
+				close(scmd)
+				if (mac != "") {
+					ip = (mac in dhcp_ip) ? dhcp_ip[mac] : ""
+					host = (mac in dhcp_host) ? dhcp_host[mac] : ""
+					entry = "{\"mac\":\"" json_esc(mac) "\",\"ip\":\"" json_esc(ip) "\""
+					if (rssi != "") entry = entry ",\"rssi\":" rssi
+					entry = entry ",\"hostname\":\"" json_esc(host) "\",\"ssid\":\"" json_esc(ssid) "\",\"bssid\":\"" json_esc(bssid) "\",\"band\":\"" json_esc(band) "\"}"
+					out = (out == "") ? entry : out "," entry
+				}
+			}
+			print "[" out "]"
+		}
+	' /dev/null 2>/dev/null || echo "[]")
+
+	# Send heartbeat + connected clients snapshot
+	G4=$(nft list set inet appgate allow4 2>/dev/null | grep -c '\.' || echo 0)
+	G5=$(nft list set inet appgate allow5 2>/dev/null | grep -c '\.' || echo 0)
+	curl -sS -m 5 -X POST \
+		-H "Authorization: Bearer $AP_TOKEN" \
+		-H "Content-Type: application/json" \
+		-d "{\"applied_version\":${CUR_VER:-0},\"active_grants4\":${G4:-0},\"active_grants5\":${G5:-0},\"clients\":${CLIENTS_JSON:-[]}}" \
+		"$CENTRAL_URL/api/v1/ap/heartbeat" >/dev/null 2>&1 || true
+
+	# Ship recent block/allow nft logs from dmesg (enriched with MAC + resolved domain from dnsmasq.log)
+	LAST_LOG_FILE="/tmp/appgate-last-dmesg"
+	PREV_LINE=""
+	[ -f "$LAST_LOG_FILE" ] && PREV_LINE=$(cat "$LAST_LOG_FILE" 2>/dev/null || echo "")
+	DNSMAP_TMP="/tmp/appgate-dnsmap.tmp"
+	grep -E ' (reply|cached) ' /tmp/dnsmasq.log 2>/dev/null | tail -n 600 > "$DNSMAP_TMP" 2>/dev/null || : > "$DNSMAP_TMP"
+	NEW_EVENTS_JSON=$(dmesg 2>/dev/null | grep -E 'appgate-(drop|block|allow)' | tail -n 60 | awk -v prev="$PREV_LINE" -v dnsmap="$DNSMAP_TMP" '
+		function json_esc(s) {
+			gsub(/\\/, "\\\\", s)
+			gsub(/"/, "\\\"", s)
+			return s
+		}
+		BEGIN {
+			while ((getline dl < dnsmap) > 0) {
+				if (match(dl, / (reply|cached) [^ ]+ is [0-9]+\.[0-9]+\.[0-9]+\.[0-9]+/)) {
+					seg = substr(dl, RSTART+1, RLENGTH-1)
+					split(seg, df, " ")
+					if (df[2] != "" && df[4] != "") ip_dom[df[4]] = df[2]
+				}
+			}
+			close(dnsmap)
+			seen_prev = (prev == ""); count = 0; out = ""; last = prev
+		}
+		{
+			line = $0
+			if (!seen_prev) {
+				if (line == prev) seen_prev = 1
+				next
+			}
+			last = line
+			kind = "drop"; level = "warn"
+			if (line ~ /appgate-allow-/) { kind = "allow"; level = "info" }
+			else if (line ~ /appgate-block-/) { kind = "block"; level = "warn" }
+			else if (line ~ /appgate-drop/) { kind = "block"; level = "warn" }
+
+			src = ""; dst = ""; proto = ""; dpt = ""; tag = ""; smac = ""
+			if (match(line, /appgate-[a-zA-Z0-9_-]+/)) tag = substr(line, RSTART, RLENGTH)
+			if (match(line, /SRC=[0-9.]+/)) src = substr(line, RSTART+4, RLENGTH-4)
+			if (match(line, /DST=[0-9.]+/)) dst = substr(line, RSTART+4, RLENGTH-4)
+			if (match(line, /PROTO=[A-Z0-9]+/)) proto = substr(line, RSTART+6, RLENGTH-6)
+			if (match(line, /DPT=[0-9]+/)) dpt = substr(line, RSTART+4, RLENGTH-4)
+			if (match(line, /MAC=[0-9a-fA-F:]+/)) {
+				rawmac = substr(line, RSTART+4, RLENGTH-4)
+				if (length(rawmac) >= 35) smac = tolower(substr(rawmac, 19, 17))
+			}
+
+			dst_disp = dst
+			if (dst != "" && (dst in ip_dom)) dst_disp = ip_dom[dst] " (" dst ")"
+
+			msg = tag " " src
+			if (smac != "") msg = msg " (" smac ")"
+			msg = msg " -> " dst_disp
+			if (proto != "") msg = msg " " proto
+			if (dpt != "") msg = msg ":" dpt
+			if (src == "" && dst == "") msg = line
+
+			entry = "{\"level\":\"" level "\",\"kind\":\"" kind "\",\"message\":\"" json_esc(msg) "\"}"
+			out = (out == "") ? entry : out "," entry
+			count++
+		}
+		END {
+			if (last != "") print last > "/tmp/appgate-last-dmesg"
+			if (count > 0) print "[" out "]"
+		}
+	')
+	if [ -n "$NEW_EVENTS_JSON" ]; then
+		curl -sS -m 5 -X POST \
+			-H "Authorization: Bearer $AP_TOKEN" \
+			-H "Content-Type: application/json" \
+			-d "{\"events\":$NEW_EVENTS_JSON}" \
+			"$CENTRAL_URL/api/v1/ap/events" >/dev/null 2>&1 || true
+	fi
+
+	sleep "$INTERVAL"
+done

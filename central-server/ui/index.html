@@ -1,0 +1,546 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="utf-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1" />
+  <title>AppGate Central</title>
+  <link rel="stylesheet" href="/style.css" />
+</head>
+<body>
+  <a class="skip-link" href="#main-content">Skip to main content</a>
+  <div id="toast" class="toast hidden" role="status" aria-live="polite"></div>
+
+  <!-- Login View -->
+  <div id="login-view" class="login-wrapper">
+    <form id="login-form" class="login-card">
+      <div class="login-header">
+        <div class="brand">
+          <svg class="brand-mark" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" aria-hidden="true">
+            <rect x="3" y="4" width="18" height="16" rx="2" />
+            <path d="M8 10h8M8 14h5" />
+            <circle cx="16.5" cy="14" r="1" fill="currentColor" stroke="none" />
+          </svg>
+          <span>AppGate Central</span>
+        </div>
+        <span class="muted small">Access point &amp; policy control console</span>
+      </div>
+      <div id="login-error" class="alert alert-error hidden"></div>
+      <label class="field">
+        <span>Username</span>
+        <input id="login-username" type="text" autocomplete="username" required placeholder="admin" />
+      </label>
+      <label class="field">
+        <span>Password</span>
+        <input id="login-password" type="password" autocomplete="current-password" required placeholder="Enter password" />
+      </label>
+      <button type="submit" class="btn btn-primary btn-block">Sign in</button>
+    </form>
+  </div>
+
+  <!-- App Shell -->
+  <div id="app-shell" class="app-shell hidden">
+    <div id="sidebar-scrim" class="sidebar-scrim"></div>
+
+    <aside id="sidebar" class="sidebar" aria-label="Primary navigation">
+      <div class="sidebar-header">
+        <div class="brand">
+          <svg class="brand-mark" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" aria-hidden="true">
+            <rect x="3" y="4" width="18" height="16" rx="2" />
+            <path d="M8 10h8M8 14h5" />
+            <circle cx="16.5" cy="14" r="1" fill="currentColor" stroke="none" />
+          </svg>
+          <span>AppGate Central</span>
+        </div>
+        <div class="site-meta">
+          <span id="site-pill" class="site-pill"></span>
+        </div>
+        <select id="site-select" class="site-select hidden" aria-label="Select site"></select>
+      </div>
+
+      <nav class="nav">
+        <div class="nav-group">
+          <div class="nav-group-label">Monitor</div>
+          <button class="nav-item active" data-tab="overview" aria-current="page"><span>Overview</span></button>
+          <button class="nav-item" data-tab="aps"><span>Access Points</span><span id="nav-cnt-aps" class="nav-count">0</span></button>
+          <button class="nav-item" data-tab="clients"><span>Clients</span><span id="nav-cnt-clients" class="nav-count">0</span></button>
+          <button class="nav-item" data-tab="events"><span>Events</span></button>
+        </div>
+
+        <div class="nav-group">
+          <div class="nav-group-label">Access Control</div>
+          <button class="nav-item" data-tab="devices"><span>Devices</span><span id="nav-cnt-devices" class="nav-count">0</span></button>
+          <button class="nav-item" data-tab="accounts"><span>Users</span><span id="nav-cnt-accounts" class="nav-count">0</span></button>
+          <button class="nav-item" data-tab="profiles"><span>Policies</span><span id="nav-cnt-profiles" class="nav-count">0</span></button>
+          <button class="nav-item" data-tab="categories"><span>Categories</span><span id="nav-cnt-wf" class="nav-count">0</span></button>
+        </div>
+
+        <div class="nav-group">
+          <div class="nav-group-label">System</div>
+          <button class="nav-item" data-tab="settings"><span>Settings</span></button>
+        </div>
+      </nav>
+
+      <div class="sidebar-footer">
+        <div class="admin-meta">
+          <span id="admin-label" class="admin-name"></span>
+          <span id="admin-role" class="admin-role"></span>
+        </div>
+        <div class="sidebar-footer-actions">
+          <button id="theme-btn" class="btn btn-ghost btn-sm" style="flex:1" type="button">Dark</button>
+          <button id="logout-btn" class="btn btn-ghost btn-sm" style="flex:1" type="button">Sign out</button>
+        </div>
+      </div>
+    </aside>
+
+    <main id="main-content" class="main-content" tabindex="-1">
+      <header class="topbar">
+        <div class="topbar-left">
+          <button id="mobile-menu-btn" class="btn btn-ghost btn-sm mobile-menu-btn" type="button" aria-label="Open menu" aria-expanded="false">Menu</button>
+          <h1 id="page-title">Overview</h1>
+        </div>
+        <div class="topbar-actions">
+          <span id="version-badge" class="version-chip">cfg v-</span>
+          <button id="refresh-btn" class="btn btn-ghost btn-sm" type="button">Refresh</button>
+        </div>
+      </header>
+
+      <div class="content-area">
+        <!-- Overview Tab -->
+        <section id="tab-overview" class="tab-panel active">
+          <div class="metric-strip">
+            <div class="metric-cell">
+              <div class="metric-label">Access Points Online</div>
+              <div id="kpi-aps" class="metric-value">0 / 0</div>
+              <div class="metric-sub">Heartbeat timeout 120s</div>
+            </div>
+            <div class="metric-cell">
+              <div class="metric-label">Connected Clients</div>
+              <div id="kpi-clients" class="metric-value">0</div>
+              <div class="metric-sub">Live wireless stations</div>
+            </div>
+            <div class="metric-cell">
+              <div class="metric-label">Device Rules &amp; Users</div>
+              <div id="kpi-rules" class="metric-value">0</div>
+              <div id="kpi-rules-sub" class="metric-sub">0 devices, 0 users</div>
+            </div>
+            <div class="metric-cell">
+              <div class="metric-label">Config Revision</div>
+              <div id="kpi-version" class="metric-value">v1</div>
+              <div id="kpi-wf-sub" class="metric-sub">0 global blocks active</div>
+            </div>
+          </div>
+
+          <div class="overview-grid">
+            <div class="card">
+              <div class="card-header">
+                <h2>AP Sync Health</h2>
+              </div>
+              <div class="table-wrap">
+                <table>
+                  <thead>
+                    <tr>
+                      <th>Access Point</th>
+                      <th>State</th>
+                      <th>IP Address</th>
+                      <th>Config Sync</th>
+                      <th>Last Seen</th>
+                    </tr>
+                  </thead>
+                  <tbody id="overview-aps-body"></tbody>
+                </table>
+              </div>
+            </div>
+
+            <div class="card">
+              <div class="card-header">
+                <h2>Recent Events</h2>
+              </div>
+              <div class="table-wrap">
+                <table>
+                  <thead>
+                    <tr>
+                      <th>Time</th>
+                      <th>AP</th>
+                      <th>Level</th>
+                      <th>Message</th>
+                    </tr>
+                  </thead>
+                  <tbody id="overview-events-body"></tbody>
+                </table>
+              </div>
+            </div>
+          </div>
+        </section>
+
+        <!-- APs Tab -->
+        <section id="tab-aps" class="tab-panel hidden">
+          <div class="card">
+            <div class="card-header">
+              <div class="card-header-titles">
+                <h2>Zero-Touch AP Onboarding</h2>
+                <p class="card-desc">Use one reusable site enrollment key in OpenWrt firmware or /etc/appgate-sync.conf so new APs register automatically.</p>
+              </div>
+              <div class="toolbar">
+                <button id="copy-enroll-btn" class="btn btn-ghost btn-sm" type="button">Copy Config</button>
+                <button id="rotate-enroll-btn" class="btn btn-ghost btn-sm" type="button">Rotate Key</button>
+              </div>
+            </div>
+            <div class="card-body">
+              <pre id="enroll-snippet" class="code-box">Loading...</pre>
+            </div>
+          </div>
+
+          <div class="card">
+            <div class="card-header">
+              <div class="card-header-titles">
+                <h2>Managed Access Points</h2>
+                <p class="card-desc">OpenWrt access points pulling configuration via ETag sync.</p>
+              </div>
+              <button id="add-ap-btn" class="btn btn-primary btn-sm" type="button">Enroll AP</button>
+            </div>
+            <div class="table-wrap">
+              <table>
+                <thead>
+                  <tr>
+                    <th>Name</th>
+                    <th>Serial</th>
+                    <th>State</th>
+                    <th>IP Address</th>
+                    <th>Config Sync</th>
+                    <th>Grants (4t/5t)</th>
+                    <th>Last Seen</th>
+                    <th>Actions</th>
+                  </tr>
+                </thead>
+                <tbody id="aps-body"></tbody>
+              </table>
+            </div>
+          </div>
+        </section>
+
+        <!-- Clients Tab -->
+        <section id="tab-clients" class="tab-panel hidden">
+          <div class="card">
+            <div class="card-header">
+              <div class="card-header-titles">
+                <h2>Connected Wi-Fi Clients</h2>
+                <p class="card-desc">Connected wireless stations reported by your APs. Vendor names are resolved and cached locally.</p>
+              </div>
+              <div class="toolbar">
+                <input id="clients-search" class="search-input" type="search" placeholder="Filter host, MAC, IP, vendor..." aria-label="Filter clients" />
+                <span id="clients-count" class="badge badge-info num">0 connected</span>
+              </div>
+            </div>
+            <div class="table-wrap">
+              <table>
+                <thead>
+                  <tr>
+                    <th>State</th>
+                    <th>Host Name</th>
+                    <th>IP Address</th>
+                    <th>MAC Address</th>
+                    <th>Manufacturer</th>
+                    <th>SSID</th>
+                    <th>BSSID</th>
+                    <th>Band</th>
+                    <th>AP</th>
+                    <th>Actions</th>
+                  </tr>
+                </thead>
+                <tbody id="clients-body"></tbody>
+              </table>
+            </div>
+          </div>
+        </section>
+
+        <!-- Devices Tab -->
+        <section id="tab-devices" class="tab-panel hidden">
+          <div class="card">
+            <div class="card-header">
+              <div class="card-header-titles">
+                <h2>Device Rules</h2>
+                <p class="card-desc">Rules by MAC, IP, or CIDR that work without a browser extension or proxy.</p>
+              </div>
+              <button id="add-device-btn" class="btn btn-primary btn-sm" type="button">Add Device Rule</button>
+            </div>
+            <div class="table-wrap">
+              <table>
+                <thead>
+                  <tr>
+                    <th>Device</th>
+                    <th>Client Selector</th>
+                    <th>Allowed Policies</th>
+                    <th>Blocked Categories</th>
+                    <th>State</th>
+                    <th>Actions</th>
+                  </tr>
+                </thead>
+                <tbody id="devices-body"></tbody>
+              </table>
+            </div>
+          </div>
+        </section>
+
+        <!-- Users / Accounts Tab -->
+        <section id="tab-accounts" class="tab-panel hidden">
+          <div class="card">
+            <div class="card-header">
+              <div class="card-header-titles">
+                <h2>Authenticated Users</h2>
+                <p class="card-desc">Accounts for browser extension (Grant or Proxy) and manual HTTP/SOCKS5 proxy login.</p>
+              </div>
+              <button id="add-account-btn" class="btn btn-primary btn-sm" type="button">Add User</button>
+            </div>
+            <div class="table-wrap">
+              <table>
+                <thead>
+                  <tr>
+                    <th>Display Name</th>
+                    <th>Username</th>
+                    <th>Policy</th>
+                    <th>Bound Clients</th>
+                    <th>State</th>
+                    <th>Actions</th>
+                  </tr>
+                </thead>
+                <tbody id="accounts-body"></tbody>
+              </table>
+            </div>
+          </div>
+        </section>
+
+        <!-- Profiles / Policies Tab -->
+        <section id="tab-profiles" class="tab-panel hidden">
+          <div class="card">
+            <div class="card-header">
+              <div class="card-header-titles">
+                <h2>Access Policies</h2>
+                <p class="card-desc">Built-in application rules and custom domain or CIDR policies.</p>
+              </div>
+              <div class="toolbar">
+                <input id="profiles-search" class="search-input" type="search" placeholder="Filter policy or category..." aria-label="Filter policies" />
+                <button id="import-appid-btn" class="btn btn-ghost btn-sm" type="button">Import App-ID</button>
+                <button id="add-profile-btn" class="btn btn-primary btn-sm" type="button">Add Policy</button>
+              </div>
+            </div>
+            <div class="table-wrap">
+              <table>
+                <thead>
+                  <tr>
+                    <th>Name</th>
+                    <th>Category</th>
+                    <th>Origin</th>
+                    <th>Domains</th>
+                    <th>CIDRs</th>
+                    <th>Ports</th>
+                    <th>Protos</th>
+                    <th>Modes</th>
+                    <th>Actions</th>
+                  </tr>
+                </thead>
+                <tbody id="profiles-body"></tbody>
+              </table>
+            </div>
+          </div>
+        </section>
+
+        <!-- Categories Tab -->
+        <section id="tab-categories" class="tab-panel hidden">
+          <div class="card">
+            <div class="card-header">
+              <div class="card-header-titles">
+                <h2>Application Categories (App-ID)</h2>
+                <p class="card-desc">Application policies grouped by function and risk level.</p>
+              </div>
+              <span id="app-cat-count" class="badge badge-info num">0 apps</span>
+            </div>
+            <div id="app-categories-grid" class="cat-grid"></div>
+          </div>
+
+          <div class="card">
+            <div class="card-header">
+              <div class="card-header-titles">
+                <h2>Domain &amp; Web Filter Categories</h2>
+                <p class="card-desc">Domain blocklists from HaGeZi, NoCoin, and v2fly. Global blocks apply to all devices; per-device blocks are assigned under Devices.</p>
+              </div>
+              <div class="toolbar">
+                <input id="wf-search" class="search-input" type="search" placeholder="Filter category..." aria-label="Filter web filter categories" />
+                <span id="wf-blocked-count" class="badge badge-off num">0 global blocks</span>
+              </div>
+            </div>
+            <div class="table-wrap">
+              <table>
+                <thead>
+                  <tr>
+                    <th>Category</th>
+                    <th>Kind</th>
+                    <th>Description</th>
+                    <th>Domains</th>
+                    <th>Global Action</th>
+                    <th>Actions</th>
+                  </tr>
+                </thead>
+                <tbody id="web-filters-body"></tbody>
+              </table>
+            </div>
+          </div>
+        </section>
+
+        <!-- Settings Tab -->
+        <section id="tab-settings" class="tab-panel hidden">
+          <form id="settings-form" class="card">
+            <div class="card-header">
+              <div class="card-header-titles">
+                <h2>Site Configuration</h2>
+                <p class="card-desc">Saving increments the config revision; APs pull the update on their next poll.</p>
+              </div>
+              <button type="submit" class="btn btn-primary btn-sm">Save &amp; Sync</button>
+            </div>
+            <div class="card-body">
+              <div class="form-grid">
+                <label class="field">
+                  <span>Site Name</span>
+                  <input id="set-name" type="text" required />
+                </label>
+                <label class="field">
+                  <span>Tuple Mode</span>
+                  <select id="set-tuple-mode">
+                    <option value="both">both (4-tuple + 5-tuple)</option>
+                    <option value="4tuple">4tuple</option>
+                    <option value="5tuple">5tuple</option>
+                  </select>
+                </label>
+                <label class="field">
+                  <span>IPv6 Policy</span>
+                  <select id="set-ipv6-policy">
+                    <option value="reject">reject</option>
+                    <option value="drop">drop</option>
+                    <option value="proxy_only">proxy_only</option>
+                    <option value="ignore">ignore</option>
+                  </select>
+                </label>
+                <label class="field">
+                  <span>Grant Port</span>
+                  <input id="set-grant-port" type="number" min="1" max="65535" />
+                </label>
+                <label class="field">
+                  <span>Grant Timeout (4t, sec)</span>
+                  <input id="set-grant-timeout" type="number" min="5" />
+                </label>
+                <label class="field">
+                  <span>Grant Timeout (5t, sec)</span>
+                  <input id="set-grant-timeout-5" type="number" min="5" />
+                </label>
+                <label class="field">
+                  <span>SOCKS5 Port</span>
+                  <input id="set-socks5-port" type="number" min="1" max="65535" />
+                </label>
+                <label class="field">
+                  <span>HTTP Proxy Port</span>
+                  <input id="set-http-port" type="number" min="1" max="65535" />
+                </label>
+                <label class="field">
+                  <span>Max Grants / sec</span>
+                  <input id="set-max-gps" type="number" min="1" step="1" />
+                </label>
+                <label class="field">
+                  <span>Max Grant Burst</span>
+                  <input id="set-max-burst" type="number" min="1" />
+                </label>
+                <label class="field">
+                  <span>DNS Cache TTL (sec)</span>
+                  <input id="set-dns-ttl" type="number" min="1" />
+                </label>
+              </div>
+
+              <div class="checkbox-grid">
+                <label class="check"><input id="set-enabled" type="checkbox" /> <span>Enforcement Enabled</span></label>
+                <label class="check"><input id="set-grant-enabled" type="checkbox" /> <span>Grant Endpoint</span></label>
+                <label class="check"><input id="set-socks5-enabled" type="checkbox" /> <span>SOCKS5 Proxy</span></label>
+                <label class="check"><input id="set-http-enabled" type="checkbox" /> <span>HTTP CONNECT Proxy</span></label>
+                <label class="check"><input id="set-http-tls" type="checkbox" /> <span>HTTP Proxy TLS</span></label>
+                <label class="check"><input id="set-udp-4tuple" type="checkbox" /> <span>Allow UDP 4-tuple</span></label>
+                <label class="check"><input id="set-dns-learn" type="checkbox" /> <span>DNS Learn</span></label>
+                <label class="check"><input id="set-block-quic" type="checkbox" /> <span>Block QUIC (UDP/443)</span></label>
+                <label class="check"><input id="set-block-dot" type="checkbox" /> <span>Block DoT (TCP/UDP 853)</span></label>
+                <label class="check"><input id="set-allow-dns" type="checkbox" /> <span>Allow DNS</span></label>
+                <label class="check"><input id="set-allow-ntp" type="checkbox" /> <span>Allow NTP</span></label>
+                <label class="check"><input id="set-allow-lan" type="checkbox" /> <span>Allow LAN</span></label>
+                <label class="check"><input id="set-log-drops" type="checkbox" /> <span>Log Drops</span></label>
+                <label class="check"><input id="set-log-proxy" type="checkbox" /> <span>Log Proxy</span></label>
+                <label class="check"><input id="set-proxy-private" type="checkbox" /> <span>Proxy Allow Private IPs</span></label>
+              </div>
+            </div>
+          </form>
+
+          <div class="card">
+            <div class="card-header">
+              <h2>Compiled AP Config Preview</h2>
+              <button id="preview-btn" class="btn btn-ghost btn-sm" type="button">Load Preview</button>
+            </div>
+            <div class="card-body">
+              <pre id="config-preview" class="code-box">Click "Load Preview" to inspect the JSON delivered to APs.</pre>
+            </div>
+          </div>
+        </section>
+
+        <!-- Events Tab -->
+        <section id="tab-events" class="tab-panel hidden">
+          <div class="card">
+            <div class="card-header">
+              <div class="card-header-titles">
+                <h2>Activity Logs</h2>
+                <p class="card-desc">Allow, block, and sync events reported by your access points.</p>
+              </div>
+              <div class="toolbar">
+                <input id="events-search" class="search-input" type="search" placeholder="Filter IP, policy, AP, message..." aria-label="Filter activity logs" />
+                <select id="events-kind" class="input-sm" aria-label="Event type">
+                  <option value="all" selected>All Activity</option>
+                  <option value="block">Blocked Only</option>
+                  <option value="allow">Allowed Only</option>
+                  <option value="sync">Sync / System</option>
+                </select>
+                <select id="events-limit" class="input-sm" aria-label="Event limit">
+                  <option value="50">Last 50</option>
+                  <option value="200" selected>Last 200</option>
+                  <option value="500">Last 500</option>
+                </select>
+                <button id="events-export-csv" class="btn btn-ghost btn-sm" type="button">Export CSV</button>
+                <button id="events-export-json" class="btn btn-ghost btn-sm" type="button">Export JSON</button>
+                <button id="events-refresh-btn" class="btn btn-ghost btn-sm" type="button">Reload</button>
+              </div>
+            </div>
+            <div class="table-wrap">
+              <table>
+                <thead>
+                  <tr>
+                    <th>Time</th>
+                    <th>AP</th>
+                    <th>Level</th>
+                    <th>Kind</th>
+                    <th>Message</th>
+                  </tr>
+                </thead>
+                <tbody id="events-body"></tbody>
+              </table>
+            </div>
+          </div>
+        </section>
+      </div>
+    </main>
+  </div>
+
+  <!-- Modal Backdrop -->
+  <div id="modal-backdrop" class="modal-backdrop hidden">
+    <div class="modal" role="dialog" aria-modal="true" aria-labelledby="modal-title">
+      <div class="modal-header">
+        <h3 id="modal-title">Modal</h3>
+        <button id="modal-close" class="btn btn-ghost btn-sm" type="button" aria-label="Close">Close</button>
+      </div>
+      <div id="modal-body" class="modal-body"></div>
+    </div>
+  </div>
+
+  <script src="/app.js"></script>
+</body>
+</html>

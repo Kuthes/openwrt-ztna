@@ -1,0 +1,37 @@
+{
+  "manifest_version": 2,
+  "name": "AppGate Community (Grant / Proxy)",
+  "version": "1.0.0",
+  "description": "OpenWrt AppGate client: switch between Grant-before-connect, AP SOCKS5, AP HTTP CONNECT, and Local 5-Tuple Helper.",
+  "browser_specific_settings": {
+    "gecko": {
+      "id": "appgate-community@local",
+      "strict_min_version": "109.0"
+    }
+  },
+  "permissions": [
+    "proxy",
+    "storage",
+    "webRequest",
+    "webRequestBlocking",
+    "dns",
+    "tabs",
+    "<all_urls>"
+  ],
+  "background": {
+    "scripts": [
+      "shared/compat.js",
+      "shared/constants.js",
+      "shared/logger.js",
+      "shared/prober.js",
+      "shared/grant-client.js",
+      "shared/pac.js",
+      "background.js"
+    ],
+    "persistent": true
+  },
+  "browser_action": {
+    "default_title": "AppGate Community",
+    "default_popup": "popup.html"
+  }
+}

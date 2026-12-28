@@ -1,0 +1,332 @@
+#!/bin/sh /etc/rc.common
+# AppGate Community Edition - OpenWrt 23.05+ procd init script
+
+START=90
+STOP=10
+USE_PROCD=1
+
+EXTRA_COMMANDS="status"
+EXTRA_HELP="	status	Show nftables table, fw4 input rules, and daemon status"
+
+RUNTIME_DIR="/var/etc/appgate"
+RUNTIME_CONF="$RUNTIME_DIR/config.json"
+
+find_prog() {
+	if [ -x /usr/sbin/appgated ]; then
+		echo /usr/sbin/appgated
+	elif [ -x /tmp/appgated ]; then
+		echo /tmp/appgated
+	else
+		return 1
+	fi
+}
+
+service_triggers() {
+	# Watch ONLY appgate UCI config to avoid fw4 reload loops.
+	procd_add_reload_trigger "appgate"
+}
+
+uci_set_rule_if_diff() {
+	local sec="$1" enabled="$2" name="$3" zone="$4" port="$5"
+	local changed=0
+
+	if [ "$(uci -q get firewall."$sec")" != "rule" ]; then
+		uci -q set firewall."$sec"=rule
+		changed=1
+	fi
+	for pair in \
+		"enabled:$enabled" \
+		"name:$name" \
+		"src:$zone" \
+		"proto:tcp" \
+		"dest_port:$port" \
+		"target:ACCEPT" \
+		"family:ipv4"
+	do
+		local k="${pair%%:*}"
+		local v="${pair#*:}"
+		if [ "$(uci -q get firewall."$sec"."$k")" != "$v" ]; then
+			uci -q set firewall."$sec"."$k"="$v"
+			changed=1
+		fi
+	done
+	return "$changed"
+}
+
+sync_fw4_rules() {
+	local enable="$1"
+	local zones="$2"
+	local grant_on="$3" grant_port="$4"
+	local socks_on="$5" socks_port="$6"
+	local http_on="$7" http_port="$8"
+	local any_changed=0
+
+	# Disable stale appgate_* firewall rules when disabled or when a zone was removed
+	for sec in $(uci -q show firewall 2>/dev/null | sed -n 's/^firewall\.\(appgate_[^.=]*\)=rule.*/\1/p'); do
+		local cur_en rz keep=0
+		cur_en=$(uci -q get firewall."$sec".enabled)
+		rz="${sec#appgate_*_}"
+		if [ "$enable" -eq 1 ]; then
+			case " $zones " in
+				*" $rz "*) keep=1 ;;
+			esac
+		fi
+		if [ "$keep" -eq 0 ] && [ "$cur_en" = "1" ]; then
+			uci -q set firewall."$sec".enabled='0'
+			any_changed=1
+		fi
+	done
+
+	if [ "$enable" -eq 1 ]; then
+		for z in $zones; do
+			[ -n "$z" ] || continue
+			local g_en=0 s_en=0 h_en=0
+			[ "$grant_on" -eq 1 ] && g_en=1
+			[ "$socks_on" -eq 1 ] && s_en=1
+			[ "$http_on" -eq 1 ] && h_en=1
+
+			uci_set_rule_if_diff "appgate_grant_${z}" "$g_en" "AppGate-Grant-${z}" "$z" "$grant_port" || any_changed=1
+			uci_set_rule_if_diff "appgate_socks_${z}" "$s_en" "AppGate-SOCKS5-${z}" "$z" "$socks_port" || any_changed=1
+			uci_set_rule_if_diff "appgate_http_${z}"  "$h_en" "AppGate-HTTPProxy-${z}" "$z" "$http_port" || any_changed=1
+		done
+	fi
+
+	if [ "$any_changed" -eq 1 ]; then
+		uci -q commit firewall
+		/etc/init.d/firewall reload >/dev/null 2>&1
+	fi
+}
+
+append_str_json() {
+	json_add_string "" "$1"
+}
+
+serialize_profile() {
+	local sec="$1"
+	local p_grant p_socks p_http p_all
+	config_get_bool p_grant "$sec" allow_grant 1
+	config_get_bool p_socks "$sec" allow_socks5 1
+	config_get_bool p_http  "$sec" allow_http_proxy 1
+	config_get_bool p_all   "$sec" allow_wildcard_all 0
+
+	json_add_object "$sec"
+	json_add_array "allowed_domains"
+	config_list_foreach "$sec" allowed_domains append_str_json
+	json_close_array
+
+	json_add_array "allowed_cidrs"
+	config_list_foreach "$sec" allowed_cidrs append_str_json
+	json_close_array
+
+	json_add_array "allowed_ports"
+	config_list_foreach "$sec" allowed_ports append_str_json
+	json_close_array
+
+	json_add_array "allowed_protos"
+	config_list_foreach "$sec" allowed_protos append_str_json
+	json_close_array
+
+	json_add_boolean "allow_grant" "$p_grant"
+	json_add_boolean "allow_socks5" "$p_socks"
+	json_add_boolean "allow_http_proxy" "$p_http"
+	json_add_boolean "allow_wildcard_all" "$p_all"
+	json_close_object
+}
+
+serialize_account() {
+	local sec="$1"
+	local a_en a_user a_pass a_prof
+	config_get_bool a_en "$sec" enabled 1
+	config_get a_user "$sec" username ""
+	config_get a_pass "$sec" password ""
+	config_get a_prof "$sec" profile "full"
+
+	if [ "$a_en" -eq 1 ] && [ -n "$a_user" ] && [ -n "$a_pass" ]; then
+		CFG_HAS_ACCOUNT=1
+	fi
+
+	json_add_object ""
+	json_add_string "name" "$sec"
+	json_add_boolean "enabled" "$a_en"
+	json_add_string "username" "$a_user"
+	json_add_string "password" "$a_pass"
+	json_add_string "profile" "$a_prof"
+	json_add_array "bind_clients"
+	config_list_foreach "$sec" bind_clients append_str_json
+	json_close_array
+	json_close_object
+}
+
+write_runtime_config() {
+	. /usr/share/libubox/jshn.sh
+
+	mkdir -p "$RUNTIME_DIR"
+	chmod 700 "$RUNTIME_DIR"
+
+	config_load appgate
+	local enabled tuple_mode grant_on grant_port grant_to grant_to5 allow_udp4 dns_learn dnsmasq_log
+	local socks_on socks_port http_on http_port http_tls http_cert http_key
+	local user pass ipv6_pol block_quic allow_dns allow_ntp allow_lan
+	local log_drops log_proxy proxy_priv max_rps max_burst dns_ttl
+	local nft_table nft_backend extra_nft listen_zones
+
+	config_get_bool enabled main enabled 0
+	config_get tuple_mode main tuple_mode "both"
+	config_get_bool grant_on main grant_enabled 1
+	config_get grant_port main grant_port 8080
+	config_get grant_to main grant_timeout 300
+	config_get grant_to5 main grant_timeout_5tuple 30
+	config_get_bool allow_udp4 main allow_udp_4tuple 0
+	config_get_bool dns_learn main dns_learn 1
+	config_get dnsmasq_log main dnsmasq_log_path ""
+	config_get_bool socks_on main socks5_enabled 1
+	config_get socks_port main socks5_port 1080
+	config_get_bool http_on main http_proxy_enabled 1
+	config_get http_port main http_proxy_port 3128
+	config_get_bool http_tls main http_proxy_tls 0
+	config_get http_cert main http_proxy_cert ""
+	config_get http_key main http_proxy_key ""
+	config_get user main username "appgate"
+	config_get pass main password ""
+	config_get ipv6_pol main ipv6_policy "reject"
+	config_get_bool block_quic main block_quic 1
+	config_get_bool allow_dns main allow_dns 1
+	config_get_bool allow_ntp main allow_ntp 1
+	config_get_bool allow_lan main allow_lan 1
+	config_get_bool log_drops main log_drops 1
+	config_get_bool log_proxy main log_proxy 1
+	config_get_bool proxy_priv main proxy_allow_private 0
+	config_get max_rps main max_grants_per_sec 50
+	config_get max_burst main max_grant_burst 100
+	config_get dns_ttl main dns_cache_ttl 30
+	config_get nft_table main nft_table "appgate"
+	config_get nft_backend main nft_backend "cli"
+	config_get extra_nft main extra_nft "/etc/appgate-allow.nft"
+	config_get listen_zones main listen_zones "lan"
+
+	CFG_ENABLED="$enabled"
+	CFG_USER="$user"
+	CFG_PASS="$pass"
+	CFG_HAS_ACCOUNT=0
+	CFG_ZONES="$listen_zones"
+	CFG_GRANT_ON="$grant_on"
+	CFG_GRANT_PORT="$grant_port"
+	CFG_SOCKS_ON="$socks_on"
+	CFG_SOCKS_PORT="$socks_port"
+	CFG_HTTP_ON="$http_on"
+	CFG_HTTP_PORT="$http_port"
+	CFG_NFT_TABLE="$nft_table"
+	CFG_EXTRA_NFT="$extra_nft"
+
+	json_init
+	json_add_boolean "enabled" "$enabled"
+	json_add_string "tuple_mode" "$tuple_mode"
+	json_add_boolean "grant_enabled" "$grant_on"
+	json_add_int "grant_port" "$grant_port"
+	json_add_int "grant_timeout" "$grant_to"
+	json_add_int "grant_timeout_5tuple" "$grant_to5"
+	json_add_boolean "allow_udp_4tuple" "$allow_udp4"
+	json_add_boolean "dns_learn" "$dns_learn"
+	json_add_string "dnsmasq_log_path" "$dnsmasq_log"
+	json_add_boolean "socks5_enabled" "$socks_on"
+	json_add_int "socks5_port" "$socks_port"
+	json_add_boolean "http_proxy_enabled" "$http_on"
+	json_add_int "http_proxy_port" "$http_port"
+	json_add_boolean "http_proxy_tls" "$http_tls"
+	json_add_string "http_proxy_cert" "$http_cert"
+	json_add_string "http_proxy_key" "$http_key"
+	json_add_string "username" "$user"
+	json_add_string "password" "$pass"
+	json_add_string "ipv6_policy" "$ipv6_pol"
+	json_add_boolean "block_quic" "$block_quic"
+	json_add_boolean "allow_dns" "$allow_dns"
+	json_add_boolean "allow_ntp" "$allow_ntp"
+	json_add_boolean "allow_lan" "$allow_lan"
+	json_add_boolean "log_drops" "$log_drops"
+	json_add_boolean "log_proxy" "$log_proxy"
+	json_add_boolean "proxy_allow_private" "$proxy_priv"
+	json_add_int "max_grants_per_sec" "${max_rps%%.*}"
+	json_add_int "max_grant_burst" "$max_burst"
+	json_add_int "dns_cache_ttl" "$dns_ttl"
+	json_add_string "nft_table" "$nft_table"
+	json_add_string "nft_backend" "$nft_backend"
+	json_add_string "extra_nft" "$extra_nft"
+	json_add_boolean "apply_nft_on_start" 0
+
+	json_add_array "forward_ifaces"
+	config_list_foreach main forward_ifaces append_str_json
+	json_close_array
+
+	json_add_object "profiles"
+	config_foreach serialize_profile profile
+	json_close_object
+
+	json_add_array "accounts"
+	config_foreach serialize_account account
+	json_close_array
+
+	( umask 077 && json_dump > "$RUNTIME_CONF.tmp" )
+	chmod 600 "$RUNTIME_CONF.tmp"
+	mv -f "$RUNTIME_CONF.tmp" "$RUNTIME_CONF"
+}
+
+start_service() {
+	local prog
+	prog=$(find_prog) || {
+		logger -t appgate -p daemon.err "appgated binary not found in /usr/sbin or /tmp"
+		return 1
+	}
+
+	write_runtime_config
+	if [ "$CFG_ENABLED" -ne 1 ]; then
+		stop_service
+		return 0
+	fi
+
+	if { [ -z "$CFG_USER" ] || [ -z "$CFG_PASS" ]; } && [ "$CFG_HAS_ACCOUNT" -ne 1 ]; then
+		logger -t appgate -p daemon.err "no valid credentials in /etc/config/appgate; refusing to start (fail-closed)"
+		return 1
+	fi
+
+	[ -z "$CFG_EXTRA_NFT" ] || [ -f "$CFG_EXTRA_NFT" ] || : > "$CFG_EXTRA_NFT"
+
+	sync_fw4_rules 1 "$CFG_ZONES" "$CFG_GRANT_ON" "$CFG_GRANT_PORT" "$CFG_SOCKS_ON" "$CFG_SOCKS_PORT" "$CFG_HTTP_ON" "$CFG_HTTP_PORT"
+
+	if ! "$prog" -config "$RUNTIME_CONF" -apply-nft; then
+		logger -t appgate -p daemon.err "failed to apply nft table inet $CFG_NFT_TABLE"
+		return 1
+	fi
+
+	procd_open_instance
+	procd_set_param command "$prog" -config "$RUNTIME_CONF"
+	procd_set_param respawn
+	procd_set_param stdout 1
+	procd_set_param stderr 1
+	procd_set_param file "$RUNTIME_CONF"
+	procd_close_instance
+}
+
+stop_service() {
+	local tbl
+	tbl=$(uci -q get appgate.main.nft_table)
+	[ -n "$tbl" ] || tbl="appgate"
+	nft delete table inet "$tbl" 2>/dev/null || true
+	sync_fw4_rules 0 "" 0 8080 0 1080 0 3128
+	rm -f "$RUNTIME_CONF"
+}
+
+reload_service() {
+	start
+}
+
+status() {
+	local tbl
+	tbl=$(uci -q get appgate.main.nft_table)
+	[ -n "$tbl" ] || tbl="appgate"
+	echo "--- nftables (inet $tbl) ---"
+	nft list table inet "$tbl" 2>/dev/null || echo "(no table)"
+	echo "--- fw4 UCI rules ---"
+	uci show firewall 2>/dev/null | grep 'appgate_' || echo "(no rules)"
+	echo "--- daemon ---"
+	ps w 2>/dev/null | grep '[a]ppgated' || echo "(not running)"
+}

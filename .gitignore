@@ -1,0 +1,28 @@
+# Build outputs & release artifacts
+/dist/
+/ap/bin/
+/central-server/target/
+/extensions/dist/
+/client-helper/**/target/
+/client-helper/**/dist/
+
+# Local runtime databases & secrets
+*.db
+*.db-shm
+*.db-wal
+*.sqlite
+*.pem
+*.key
+*.crt
+*.env
+.env.*
+
+# OS & editor files
+.DS_Store
+Thumbs.db
+*.log
+*.tmp
+.vscode/
+.idea/
+__pycache__/
+*.pyc

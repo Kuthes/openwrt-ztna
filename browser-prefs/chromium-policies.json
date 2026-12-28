@@ -1,0 +1,5 @@
+{
+  "QuicAllowed": false,
+  "DnsOverHttpsMode": "off",
+  "NetworkPredictionOptions": 2
+}

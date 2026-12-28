@@ -1,0 +1,6 @@
+# Optional site-specific allow rules included inside `chain forward` of `table inet appgate`.
+# Evaluated after DNS/NTP/LAN/ICMP pre-allows and before IPv6 reject, QUIC reject, and grant lookups.
+# Keep empty for a clean default-deny policy.
+#
+# Example:
+# ip saddr 192.168.1.50 ip daddr 203.0.113.10 tcp dport 443 accept

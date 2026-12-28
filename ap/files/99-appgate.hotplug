@@ -1,0 +1,15 @@
+#!/bin/sh
+# /etc/hotplug.d/firewall/99-appgate
+# Read-only verification on fw4 reload: never mutates UCI or triggers fw4 reload.
+
+[ "$ACTION" = "reload" ] || [ "$ACTION" = "start" ] || exit 0
+
+ENABLED=$(uci -q get appgate.main.enabled)
+[ "$ENABLED" = "1" ] || exit 0
+
+TBL=$(uci -q get appgate.main.nft_table)
+[ -n "$TBL" ] || TBL="appgate"
+
+if ! nft list table inet "$TBL" >/dev/null 2>&1; then
+	logger -t appgate -p daemon.warn "fw4 reloaded and table inet $TBL is missing; run /etc/init.d/appgate reload"
+fi

@@ -1,0 +1,287 @@
+{
+  "presets": {
+    "tally": {
+      "description": "TallyPrime / Tally.ERP 9 desktop accounting client",
+      "ap_profile": "tally",
+      "recommended_mode": "transparent-socks5",
+      "ap_requirements": {
+        "domains": [
+          "tallysolutions.com",
+          "*.tallysolutions.com",
+          "*.tallyerp9.com",
+          "*.tally.so"
+        ],
+        "cidrs": [],
+        "tcp_ports": ["443", "80", "9999"],
+        "udp_ports": [],
+        "protos": ["tcp"]
+      },
+      "windows": [
+        {
+          "name": "tally.exe",
+          "paths": [
+            "C:\\Program Files\\TallyPrime\\tally.exe",
+            "C:\\Program Files\\Tally.ERP9\\tally.exe",
+            "C:\\TallyPrime\\tally.exe"
+          ],
+          "allow_udp": false,
+          "tcp_ports": [80, 443, 9999]
+        },
+        {
+          "name": "tallyprime.exe",
+          "paths": [
+            "C:\\Program Files\\TallyPrime\\tallyprime.exe"
+          ],
+          "allow_udp": false,
+          "tcp_ports": [80, 443, 9999]
+        }
+      ],
+      "linux": [
+        {
+          "name": "tally",
+          "paths": ["/opt/tally/tally", "/usr/local/bin/tally"],
+          "allow_udp": false,
+          "tcp_ports": [80, 443, 9999]
+        },
+        {
+          "name": "tallyprime",
+          "paths": ["/opt/tallyprime/tallyprime", "/usr/local/bin/tallyprime"],
+          "allow_udp": false,
+          "tcp_ports": [80, 443, 9999]
+        }
+      ]
+    },
+    "outlook": {
+      "description": "Microsoft Outlook desktop / Linux mail client",
+      "ap_profile": "outlook",
+      "recommended_mode": "transparent-socks5",
+      "ap_requirements": {
+        "domains": [
+          "outlook.office365.com",
+          "outlook.office.com",
+          "*.outlook.com",
+          "*.office365.com",
+          "*.office.com",
+          "smtp.office365.com",
+          "login.microsoftonline.com",
+          "login.live.com",
+          "*.msauth.net",
+          "*.msftauth.net",
+          "autodiscover-s.outlook.com",
+          "*.protection.outlook.com"
+        ],
+        "cidrs": [],
+        "tcp_ports": ["443", "587", "993", "80"],
+        "udp_ports": [],
+        "protos": ["tcp"]
+      },
+      "windows": [
+        {
+          "name": "OUTLOOK.EXE",
+          "paths": [
+            "C:\\Program Files\\Microsoft Office\\root\\Office16\\OUTLOOK.EXE",
+            "C:\\Program Files (x86)\\Microsoft Office\\root\\Office16\\OUTLOOK.EXE"
+          ],
+          "allow_udp": false,
+          "tcp_ports": [80, 443, 587, 993]
+        },
+        {
+          "name": "olk.exe",
+          "paths": [
+            "C:\\Program Files\\WindowsApps\\Microsoft.OutlookForWindows_*\\olk.exe"
+          ],
+          "allow_udp": false,
+          "tcp_ports": [80, 443, 587, 993]
+        },
+        {
+          "name": "msedgewebview2.exe",
+          "paths": [
+            "C:\\Program Files (x86)\\Microsoft\\EdgeWebView\\Application\\*\\msedgewebview2.exe",
+            "C:\\Program Files\\Microsoft\\EdgeWebView\\Application\\*\\msedgewebview2.exe"
+          ],
+          "require_parent": ["OUTLOOK.EXE", "olk.exe"],
+          "allow_udp": false,
+          "tcp_ports": [80, 443]
+        }
+      ],
+      "linux": [
+        {
+          "name": "thunderbird",
+          "paths": ["/usr/bin/thunderbird", "/usr/lib/thunderbird/thunderbird"],
+          "allow_udp": false,
+          "tcp_ports": [80, 443, 587, 993]
+        },
+        {
+          "name": "evolution",
+          "paths": ["/usr/bin/evolution"],
+          "allow_udp": false,
+          "tcp_ports": [80, 443, 587, 993]
+        }
+      ]
+    },
+    "teams": {
+      "description": "Microsoft Teams desktop client with STUN/TURN UDP 3478-3481 media support",
+      "ap_profile": "teams",
+      "recommended_mode": "hybrid",
+      "ap_requirements": {
+        "domains": [
+          "teams.microsoft.com",
+          "*.teams.microsoft.com",
+          "*.teams.cloud.microsoft",
+          "*.lync.com",
+          "*.skype.com",
+          "*.sfbassets.com",
+          "login.microsoftonline.com",
+          "*.msauth.net",
+          "*.msftauth.net",
+          "*.trafficmanager.net",
+          "*.office.com",
+          "*.office365.com",
+          "graph.microsoft.com",
+          "*.msecnd.net"
+        ],
+        "cidrs": [
+          "52.112.0.0/14",
+          "52.120.0.0/14",
+          "52.122.0.0/15",
+          "13.107.64.0/18"
+        ],
+        "tcp_ports": ["443", "80"],
+        "udp_ports": ["3478-3481"],
+        "protos": ["tcp", "udp"]
+      },
+      "windows": [
+        {
+          "name": "ms-teams.exe",
+          "paths": [
+            "C:\\Program Files\\WindowsApps\\MSTeams_*\\ms-teams.exe"
+          ],
+          "allow_udp": true,
+          "tcp_ports": [80, 443],
+          "udp_ports": ["3478-3481"]
+        },
+        {
+          "name": "msedgewebview2.exe",
+          "paths": [
+            "C:\\Program Files (x86)\\Microsoft\\EdgeWebView\\Application\\*\\msedgewebview2.exe",
+            "C:\\Program Files\\Microsoft\\EdgeWebView\\Application\\*\\msedgewebview2.exe"
+          ],
+          "require_parent": ["ms-teams.exe"],
+          "allow_udp": true,
+          "tcp_ports": [80, 443],
+          "udp_ports": ["3478-3481"]
+        }
+      ],
+      "linux": [
+        {
+          "name": "teams-for-linux",
+          "paths": [
+            "/usr/bin/teams-for-linux",
+            "/opt/teams-for-linux/teams-for-linux"
+          ],
+          "allow_udp": true,
+          "tcp_ports": [80, 443],
+          "udp_ports": ["3478-3481"]
+        },
+        {
+          "name": "teams",
+          "paths": ["/usr/bin/teams", "/usr/share/teams/teams"],
+          "allow_udp": true,
+          "tcp_ports": [80, 443],
+          "udp_ports": ["3478-3481"]
+        }
+      ]
+    },
+    "m365": {
+      "description": "Combined Microsoft 365 (Outlook + Teams + SharePoint/OneDrive)",
+      "ap_profile": "m365",
+      "recommended_mode": "hybrid",
+      "ap_requirements": {
+        "domains": [
+          "outlook.office365.com",
+          "outlook.office.com",
+          "*.outlook.com",
+          "*.office365.com",
+          "*.office.com",
+          "smtp.office365.com",
+          "login.microsoftonline.com",
+          "login.live.com",
+          "*.msauth.net",
+          "*.msftauth.net",
+          "*.protection.outlook.com",
+          "teams.microsoft.com",
+          "*.teams.microsoft.com",
+          "*.teams.cloud.microsoft",
+          "*.lync.com",
+          "*.skype.com",
+          "*.sharepoint.com",
+          "*.onedrive.com",
+          "*.live.com"
+        ],
+        "cidrs": [
+          "52.112.0.0/14",
+          "52.120.0.0/14",
+          "52.122.0.0/15",
+          "13.107.64.0/18"
+        ],
+        "tcp_ports": ["443", "80", "587", "993"],
+        "udp_ports": ["3478-3481"],
+        "protos": ["tcp", "udp"]
+      },
+      "windows": [
+        {
+          "name": "OUTLOOK.EXE",
+          "paths": [
+            "C:\\Program Files\\Microsoft Office\\root\\Office16\\OUTLOOK.EXE",
+            "C:\\Program Files (x86)\\Microsoft Office\\root\\Office16\\OUTLOOK.EXE"
+          ],
+          "allow_udp": false,
+          "tcp_ports": [80, 443, 587, 993]
+        },
+        {
+          "name": "olk.exe",
+          "paths": [
+            "C:\\Program Files\\WindowsApps\\Microsoft.OutlookForWindows_*\\olk.exe"
+          ],
+          "allow_udp": false,
+          "tcp_ports": [80, 443, 587, 993]
+        },
+        {
+          "name": "ms-teams.exe",
+          "paths": [
+            "C:\\Program Files\\WindowsApps\\MSTeams_*\\ms-teams.exe"
+          ],
+          "allow_udp": true,
+          "tcp_ports": [80, 443],
+          "udp_ports": ["3478-3481"]
+        },
+        {
+          "name": "msedgewebview2.exe",
+          "paths": [
+            "C:\\Program Files (x86)\\Microsoft\\EdgeWebView\\Application\\*\\msedgewebview2.exe",
+            "C:\\Program Files\\Microsoft\\EdgeWebView\\Application\\*\\msedgewebview2.exe"
+          ],
+          "require_parent": ["OUTLOOK.EXE", "olk.exe", "ms-teams.exe"],
+          "allow_udp": true,
+          "tcp_ports": [80, 443],
+          "udp_ports": ["3478-3481"]
+        }
+      ],
+      "linux": [
+        {
+          "name": "thunderbird",
+          "paths": ["/usr/bin/thunderbird", "/usr/lib/thunderbird/thunderbird"],
+          "allow_udp": false,
+          "tcp_ports": [80, 443, 587, 993]
+        },
+        {
+          "name": "teams-for-linux",
+          "paths": ["/usr/bin/teams-for-linux", "/opt/teams-for-linux/teams-for-linux"],
+          "allow_udp": true,
+          "tcp_ports": [80, 443],
+          "udp_ports": ["3478-3481"]
+        }
+      ]
+    }
+  }
+}

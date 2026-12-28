@@ -1,0 +1,323 @@
+openapi: 3.0.3
+info:
+  title: OpenWrt AppGate Community Edition - Grant API
+  version: 2.1.0
+  description: |
+    Grant-before-connect API exposed by `appgated` on OpenWrt 23.05+ APs.
+    Supports both 4-tuple grants (browser extension Grant Mode -> `@allow4`, TCP-only
+    by default) and 5-tuple grants (per-socket `sport` isolation -> `@allow5`, TCP or
+    profile-permitted UDP such as Teams STUN/TURN `3478-3481`), plus a batch endpoint
+    and per-account Policy Profiles.
+
+    For strict single-app isolation paired with `app-agent`, configure `tuple_mode='5tuple'`
+    in `/etc/config/appgate` so `@allow4` is omitted.
+
+    Authentication is HTTP Basic with no `WWW-Authenticate` challenge and no
+    CORS headers. `GET /` and `GET /api/v1/health` are unauthenticated so
+    browser extensions and agents can probe the active AP gateway before authenticating.
+servers:
+  - url: http://{host}:{port}
+    description: AP gateway and Grant API port
+    variables:
+      host:
+        default: 192.168.1.1
+        description: OpenWrt LAN/guest gateway IP (e.g., 192.168.1.1 or 192.168.0.1)
+      port:
+        default: '8080'
+        description: Grant API port (UCI `appgate.main.grant_port`)
+security:
+  - basicAuth: []
+paths:
+  /:
+    get:
+      summary: Unauthenticated AP probe endpoint
+      security: []
+      responses:
+        '200':
+          description: AppGate Grant API is reachable
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ProbeResponse'
+  /api/v1/health:
+    get:
+      summary: Unauthenticated health and capability summary
+      security: []
+      responses:
+        '200':
+          description: Service health and enabled listeners
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/HealthResponse'
+  /cgi-bin/grant:
+    post:
+      summary: Grant one 4-tuple or 5-tuple IPv4 flow (v1/v2 compatible path)
+      operationId: grantFlowLegacyPath
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/GrantRequest'
+      responses:
+        '200':
+          $ref: '#/components/responses/GrantOK'
+        '400':
+          $ref: '#/components/responses/BadRequest'
+        '401':
+          $ref: '#/components/responses/Unauthorized'
+        '403':
+          $ref: '#/components/responses/PolicyDenied'
+        '405':
+          $ref: '#/components/responses/MethodNotAllowed'
+        '422':
+          $ref: '#/components/responses/Unresolvable'
+        '429':
+          $ref: '#/components/responses/RateLimited'
+        '500':
+          $ref: '#/components/responses/NFTError'
+        '503':
+          $ref: '#/components/responses/NotConfigured'
+  /api/v1/grant:
+    post:
+      summary: Grant one 4-tuple or 5-tuple IPv4 flow
+      operationId: grantFlow
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/GrantRequest'
+            examples:
+              fourTupleHost:
+                summary: 4-tuple hostname grant (browser extension Grant Mode)
+                value:
+                  dst: example.com
+                  dport: 443
+                  proto: tcp
+              fiveTupleSocketWithHint:
+                summary: 5-tuple per-socket grant with AP-verified dst_host hint
+                value:
+                  dst: 52.96.165.130
+                  dst_host: outlook.office365.com
+                  dport: 443
+                  sport: 51234
+                  proto: tcp
+              teamsUDP5Tuple:
+                summary: Microsoft Teams STUN/TURN UDP 5-tuple grant
+                value:
+                  dst: 52.112.1.2
+                  dport: 3478
+                  sport: 54321
+                  proto: udp
+      responses:
+        '200':
+          $ref: '#/components/responses/GrantOK'
+        '400':
+          $ref: '#/components/responses/BadRequest'
+        '401':
+          $ref: '#/components/responses/Unauthorized'
+        '403':
+          $ref: '#/components/responses/PolicyDenied'
+        '405':
+          $ref: '#/components/responses/MethodNotAllowed'
+        '422':
+          $ref: '#/components/responses/Unresolvable'
+        '429':
+          $ref: '#/components/responses/RateLimited'
+        '500':
+          $ref: '#/components/responses/NFTError'
+        '503':
+          $ref: '#/components/responses/NotConfigured'
+  /api/v1/grants/batch:
+    post:
+      summary: Grant up to 64 flows in one micro-batched nft transaction
+      operationId: grantBatch
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/BatchRequest'
+      responses:
+        '200':
+          description: At least one element installed; per-item results included.
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/BatchResponse'
+        '400':
+          $ref: '#/components/responses/BadRequest'
+        '401':
+          $ref: '#/components/responses/Unauthorized'
+        '403':
+          $ref: '#/components/responses/PolicyDenied'
+        '405':
+          $ref: '#/components/responses/MethodNotAllowed'
+        '429':
+          $ref: '#/components/responses/RateLimited'
+        '500':
+          $ref: '#/components/responses/NFTError'
+        '503':
+          $ref: '#/components/responses/NotConfigured'
+components:
+  securitySchemes:
+    basicAuth:
+      type: http
+      scheme: basic
+      description: Configured via UCI `appgate.main` or `config account '<name>'`. Username cannot contain `:`.
+  responses:
+    GrantOK:
+      description: Allow element(s) installed (or active in 4-tuple cache).
+      content:
+        application/json:
+          schema:
+            $ref: '#/components/schemas/GrantResponse'
+    BadRequest:
+      description: Invalid JSON, missing/invalid fields, `sport required` in `5tuple` mode, or `udp requires 5-tuple sport`.
+      content:
+        application/json:
+          schema:
+            $ref: '#/components/schemas/Error'
+    Unauthorized:
+      description: Missing or invalid Basic credentials (no `WWW-Authenticate` header emitted).
+      content:
+        application/json:
+          schema:
+            $ref: '#/components/schemas/Error'
+    PolicyDenied:
+      description: Account policy profile or `bind_clients` rejected the request (or QUIC UDP 80/443 blocked).
+      content:
+        application/json:
+          schema:
+            $ref: '#/components/schemas/PolicyDeniedError'
+    MethodNotAllowed:
+      description: Method other than POST.
+      content:
+        application/json:
+          schema:
+            $ref: '#/components/schemas/Error'
+    Unresolvable:
+      description: Hostname has no IPv4 A record.
+      content:
+        application/json:
+          schema:
+            $ref: '#/components/schemas/Error'
+    RateLimited:
+      description: Per-client token bucket exhausted.
+      content:
+        application/json:
+          schema:
+            $ref: '#/components/schemas/Error'
+    NFTError:
+      description: No element could be installed in nftables.
+      content:
+        application/json:
+          schema:
+            $ref: '#/components/schemas/Error'
+    NotConfigured:
+      description: Credentials not configured on AP.
+      content:
+        application/json:
+          schema:
+            $ref: '#/components/schemas/Error'
+  schemas:
+    ProbeResponse:
+      type: object
+      required: [service, status, tuple_mode]
+      properties:
+        service: { type: string, example: appgate }
+        status: { type: string, example: ok }
+        tuple_mode: { type: string, enum: [both, 4tuple, 5tuple] }
+    HealthResponse:
+      type: object
+      required: [service, status, tuple_mode, grant_enabled, socks5_enabled, http_proxy_enabled, profiles_enabled]
+      properties:
+        service: { type: string, example: appgate }
+        status: { type: string, example: ok }
+        tuple_mode: { type: string, enum: [both, 4tuple, 5tuple] }
+        grant_enabled: { type: boolean }
+        socks5_enabled: { type: boolean }
+        http_proxy_enabled: { type: boolean }
+        profiles_enabled: { type: boolean }
+    GrantRequest:
+      type: object
+      required: [dst, dport]
+      properties:
+        dst:
+          type: string
+          description: IPv4 literal or hostname resolved by AP.
+        dst_host:
+          type: string
+          description: Optional hostname hint when `dst` is an IP literal. Verified by the AP against `allowed_domains` AND AP DNS A records before allowing.
+        dport:
+          oneOf:
+            - type: integer
+              minimum: 1
+              maximum: 65535
+            - type: string
+              pattern: '^[0-9]+$'
+        sport:
+          oneOf:
+            - type: integer
+              minimum: 1
+              maximum: 65535
+            - type: string
+              pattern: '^[0-9]+$'
+          description: Optional client ephemeral TCP/UDP source port for 5-tuple `@allow5` isolation (mandatory when `tuple_mode=5tuple` or `proto=udp` when `allow_udp_4tuple=0`).
+        proto:
+          type: string
+          enum: [tcp, udp]
+          default: tcp
+    GrantResponse:
+      type: object
+      required: [ok, client, elements, expires_in, tuple]
+      properties:
+        ok: { type: boolean, example: true }
+        client: { type: string, format: ipv4, example: 192.168.1.40 }
+        elements: { type: integer, minimum: 1 }
+        expires_in: { type: integer }
+        tuple: { type: string, enum: [4tuple, 5tuple] }
+    BatchRequest:
+      type: object
+      required: [grants]
+      properties:
+        grants:
+          type: array
+          minItems: 1
+          maxItems: 64
+          items:
+            $ref: '#/components/schemas/GrantRequest'
+    BatchItemResult:
+      type: object
+      required: [index, ok]
+      properties:
+        index: { type: integer }
+        ok: { type: boolean }
+        elements: { type: integer }
+        expires_in: { type: integer }
+        tuple: { type: string, enum: [4tuple, 5tuple] }
+        error: { type: string }
+    BatchResponse:
+      type: object
+      required: [ok, client, elements, results]
+      properties:
+        ok: { type: boolean }
+        client: { type: string, format: ipv4 }
+        elements: { type: integer }
+        results:
+          type: array
+          items:
+            $ref: '#/components/schemas/BatchItemResult'
+    Error:
+      type: object
+      required: [error]
+      properties:
+        error: { type: string }
+    PolicyDeniedError:
+      type: object
+      required: [error, detail]
+      properties:
+        error: { type: string, example: policy_denied }
+        detail: { type: string, example: domain not allowed by profile }

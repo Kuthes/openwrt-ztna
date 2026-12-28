@@ -1,0 +1,87 @@
+<!doctype html>
+<html>
+<head>
+<meta charset="utf-8">
+<title>AppGate Community</title>
+<link rel="stylesheet" href="shared/popup.css">
+</head>
+<body>
+  <header class="hdr">
+    <div>
+      <h3>AppGate Community</h3>
+      <span id="platformPill" class="pill">...</span>
+      <span id="hostPill" class="pill">...</span>
+    </div>
+    <span id="modeBadge" class="badge">...</span>
+  </header>
+
+  <div id="authAlert" class="alert hidden"></div>
+
+  <fieldset>
+    <legend>Mode</legend>
+    <div class="modes" id="modesBox">
+      <label data-mode="grant"><input type="radio" name="mode" value="grant"> <span>Grant (4-tuple direct)</span><em class="tag" id="tag-grant"></em></label>
+      <label data-mode="socks"><input type="radio" name="mode" value="socks"> <span>AP Proxy (SOCKS5 :1080)</span><em class="tag" id="tag-socks"></em></label>
+      <label data-mode="http-proxy"><input type="radio" name="mode" value="http-proxy"> <span>AP Proxy (HTTP CONNECT)</span><em class="tag" id="tag-http-proxy"></em></label>
+      <label data-mode="helper-http"><input type="radio" name="mode" value="helper-http"> <span>5-Tuple Helper (HTTP :8118)</span><em class="tag" id="tag-helper-http"></em></label>
+      <label data-mode="helper-socks"><input type="radio" name="mode" value="helper-socks"> <span>5-Tuple Helper (SOCKS5 :1081)</span><em class="tag" id="tag-helper-socks"></em></label>
+      <label data-mode="off"><input type="radio" name="mode" value="off"> <span>Off (Direct / clear proxy)</span><em class="tag" id="tag-off"></em></label>
+    </div>
+    <details id="mv3Note" class="hint-details hidden">
+      <summary>Why are Grant &amp; AP SOCKS5 disabled on Chromium MV3?</summary>
+      <p class="hint">Chromium MV3 removes <code>webRequestBlocking</code> and <code>dns.resolve</code> (needed for Grant Mode) and does not support SOCKS5 username/password in <code>chrome.proxy.settings</code>. Use <b>AP HTTP CONNECT</b> or the <b>Local 5-Tuple Helper</b>.</p>
+    </details>
+  </fieldset>
+
+  <fieldset>
+    <legend>AP Gateway &amp; Auth</legend>
+    <label>Primary Host <input id="host" type="text" placeholder="192.168.1.1"></label>
+    <label>Fallback Host <input id="altHost" type="text" placeholder="192.168.0.1"></label>
+    <div class="grid3">
+      <label>API <input id="apiPort" type="number" min="1" max="65535"></label>
+      <label>SOCKS <input id="socksPort" type="number" min="1" max="65535"></label>
+      <label>HTTP <input id="httpProxyPort" type="number" min="1" max="65535"></label>
+    </div>
+    <label>Username <input id="username" type="text" autocomplete="username"></label>
+    <label>Password <input id="password" type="password" placeholder="(from AP install.sh)" autocomplete="current-password"></label>
+    <div class="inline-row">
+      <label class="chk"><input id="proxyDNS" type="checkbox"> Proxy DNS (SOCKS)</label>
+      <button id="pocCreds" type="button" class="small">Use PoC defaults</button>
+    </div>
+  </fieldset>
+
+  <details class="helper-box">
+    <summary>Local 5-Tuple Helper (127.0.0.1)</summary>
+    <div class="helper-inner">
+      <div class="grid2">
+        <label>HTTP Port <input id="helperHttpPort" type="number" min="1" max="65535"></label>
+        <label>SOCKS Port <input id="helperSocksPort" type="number" min="1" max="65535"></label>
+      </div>
+      <label>Helper User <input id="helperUser" type="text" autocomplete="off"></label>
+      <label>Helper Pass <input id="helperPass" type="password" placeholder="(optional if no-auth)" autocomplete="off"></label>
+    </div>
+  </details>
+
+  <div class="actions">
+    <button id="save" type="button" class="primary">Save &amp; reload tab</button>
+    <button id="test" type="button">Test AP</button>
+    <button id="reset" type="button">Defaults</button>
+  </div>
+  <div id="status" class="status"></div>
+
+  <fieldset>
+    <legend>Recent decisions <span id="modeNow" class="pill"></span></legend>
+    <div id="log" class="log">(loading...)</div>
+    <div class="logbtns">
+      <button id="refresh" type="button" class="small">Refresh</button>
+      <button id="copy" type="button" class="small">Copy</button>
+      <button id="clear" type="button" class="small">Clear</button>
+    </div>
+  </fieldset>
+
+  <script src="shared/compat.js"></script>
+  <script src="shared/constants.js"></script>
+  <script src="shared/grant-client.js"></script>
+  <script src="shared/popup.js"></script>
+</body>
+</html>
