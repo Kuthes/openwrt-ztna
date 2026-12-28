@@ -27,7 +27,7 @@ AppGate is an open-source, default-deny Wi-Fi access and application control pla
 
 ### 4. Security Hardening
 - **Native HTTPS/TLS:** Optional `--tls-cert` and `--tls-key` flags on `appgate-central` (`axum-server` `tls-rustls`), automatically enabling `--secure-cookies`.
-- **Encrypted Credentials at Rest:** Optional `--master-key` (`APPGATE_MASTER_KEY`) to encrypt `accounts.password` in SQLite using AES-256-GCM.
+- **Encrypted Credentials at Rest:** Optional `--master-key` (`APPGATE_MASTER_KEY`) encrypts `accounts.password` in SQLite using AES-256-GCM (`aes256gcm:v1:...`). When `--master-key` is omitted, `accounts.password` is stored in plaintext (`db_secrets=plaintext` logged at startup).
 - **AP Proxy TLS Config:** Central compiler emits `http_proxy_cert` and `http_proxy_key` when `http_proxy_tls` is enabled.
 
 ---

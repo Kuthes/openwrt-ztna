@@ -7,7 +7,7 @@ Lightweight centralized management server for OpenWrt AppGate (`appgated`) deplo
 - Pull-based `ETag` config sync (`GET /api/v1/ap/config` with `If-None-Match` -> `304 Not Modified`).
 - Automatic SHA-256 verified OTA binary delivery (`GET /api/v1/ap/binary`).
 - Embedded Web UI compiled into the binary via `include_str!`.
-- Plaintext `accounts.password` in SQLite for Phase 1 (`chmod 600` on `appgate.db`).
+- `accounts.password` at-rest encryption in SQLite via AES-256-GCM when `--master-key` (`APPGATE_MASTER_KEY`) is set (stored in plaintext when unset; `chmod 600` on `appgate.db` recommended either way).
 
 ## Build & Run
 
