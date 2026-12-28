@@ -12,6 +12,8 @@
     devices: [],
     events: [],
     tab: "overview",
+    dashApView: "fleet",
+    dashUserView: "users",
   };
 
   const $ = (id) => document.getElementById(id);
@@ -194,17 +196,25 @@
 
   function renderAll() {
     const onlineAps = state.aps.filter((a) => a.online).length;
-    const connectedClients = state.clients.filter((c) => c.status === "connected").length;
+    const connected = state.clients.filter((c) => c.status === "connected");
+    const connectedClients = connected.length;
+    const band5 = connected.filter((c) => String(c.band || "").includes("5")).length;
+    const band24 = connected.filter((c) => String(c.band || "").includes("2.4")).length;
+    const allowEv = state.events.filter((e) => e.kind === "allow").length;
+    const blockEv = state.events.filter((e) => e.kind === "block" || e.kind === "drop").length;
     const blockedWf = state.webFilters.filter((w) => w.action === "block").length;
     const curVer = state.site?.config_version ?? 1;
 
     $("version-badge").textContent = `cfg v${curVer}`;
     $("kpi-aps").textContent = `${onlineAps} / ${state.aps.length}`;
     $("kpi-clients").textContent = `${connectedClients}`;
-    $("kpi-rules").textContent = `${state.devices.length + state.accounts.length}`;
-    $("kpi-rules-sub").textContent = `${state.devices.length} devices, ${state.accounts.length} users`;
+    $("kpi-clients-sub").textContent = connectedClients
+      ? `${band5} on 5 GHz, ${band24} on 2.4 GHz`
+      : "Live wireless stations";
+    $("kpi-traffic").textContent = `${allowEv} / ${blockEv}`;
+    $("kpi-traffic-sub").textContent = `${state.events.length} total logs in window`;
     $("kpi-version").textContent = `v${curVer}`;
-    $("kpi-wf-sub").textContent = `${blockedWf} global block${blockedWf === 1 ? "" : "s"}`;
+    $("kpi-rules-sub").textContent = `${state.devices.length} devices, ${state.accounts.length} users, ${blockedWf} blocks`;
 
     $("nav-cnt-aps").textContent = state.aps.length;
     $("nav-cnt-clients").textContent = connectedClients;
@@ -224,7 +234,406 @@
     renderEvents();
   }
 
+  function isBlockEvent(e) {
+    return e.kind === "block" || e.kind === "drop";
+  }
+
+  function extractHostFromMsg(msg) {
+    const text = String(msg || "");
+    const hostMatch = text.match(/(?:host|domain|dst|target)=([^\s,;]+)/i);
+    if (hostMatch) return hostMatch[1].replace(/^["']|["']$/g, "");
+    const domMatch = text.match(/\b([a-z0-9-]+(?:\.[a-z0-9-]+)+)(?::\d+)?\b/i);
+    if (domMatch && !/^\d+\.\d+\.\d+\.\d+$/.test(domMatch[1])) return domMatch[1];
+    return null;
+  }
+
+  function resolveUserLabel(e) {
+    const msg = String(e.message || "");
+    const msgLow = msg.toLowerCase();
+    const userMatch = msg.match(/(?:user|account)=([^\s,;]+)/i);
+    if (userMatch) return userMatch[1];
+
+    for (const acc of state.accounts) {
+      if (acc.username && msgLow.includes(acc.username.toLowerCase())) {
+        return acc.username;
+      }
+    }
+    for (const dev of state.devices) {
+      const c = String(dev.client || "").toLowerCase();
+      if (c && msgLow.includes(c)) return dev.name || dev.client;
+    }
+    for (const cl of state.clients) {
+      const mac = String(cl.mac || "").toLowerCase();
+      const ip = String(cl.ip || "").toLowerCase();
+      if ((mac && msgLow.includes(mac)) || (ip && msgLow.includes(ip))) {
+        return cl.hostname || cl.mac || cl.ip;
+      }
+    }
+    const macMatch = msg.match(/\b([0-9a-f]{2}(?::[0-9a-f]{2}){5})\b/i);
+    if (macMatch) return macMatch[1].toLowerCase();
+    return "Other / Unmapped";
+  }
+
+  function renderApWiseChart() {
+    const root = $("ap-chart-body");
+    const desc = $("ap-chart-desc");
+    if (!root) return;
+    if (!state.aps.length) {
+      root.innerHTML = `<div class="dash-empty">No access points enrolled yet. Click <strong>Onboard AP</strong> to add your first OpenWrt AP.</div>`;
+      return;
+    }
+
+    if (state.dashApView === "fleet") {
+      if (desc) desc.textContent = "Connected clients and active grants per access point.";
+      const rows = state.aps.map((ap) => {
+        const clients = state.clients.filter((c) => c.status === "connected" && c.ap_name === ap.name).length;
+        const grants = (ap.active_grants4 || 0) + (ap.active_grants5 || 0);
+        return { ap, clients, grants, total: clients + grants };
+      });
+      const maxVal = Math.max(1, ...rows.map((r) => r.total));
+      root.innerHTML = `
+        <div class="chart-legend">
+          <span class="legend-item"><span class="legend-swatch" style="background:var(--accent)"></span>Connected Clients</span>
+          <span class="legend-item"><span class="legend-swatch" style="background:var(--ok)"></span>Active Grants (4t+5t)</span>
+        </div>
+        <div class="hbar-list">
+          ${rows
+            .map((r) => {
+              const cPct = Math.round((r.clients / maxVal) * 100);
+              const gPct = Math.round((r.grants / maxVal) * 100);
+              const dotCls = r.ap.online ? "badge-ok" : "badge-off";
+              return `<div class="hbar-row" title="${esc(r.ap.name)}: ${r.clients} clients, ${r.grants} active grants">
+                <div class="hbar-meta">
+                  <span class="hbar-label"><span class="badge ${dotCls}" style="padding:1px 5px"><span class="state-dot"></span></span><span class="hbar-label-text">${esc(r.ap.name)}</span></span>
+                  <span class="hbar-nums">${r.clients} clients · ${r.grants} grants · v${r.ap.applied_version}</span>
+                </div>
+                <div class="hbar-track">
+                  <div class="hbar-fill-allow" style="width:${cPct}%"></div>
+                  <div class="hbar-fill-ok" style="width:${gPct}%"></div>
+                </div>
+              </div>`;
+            })
+            .join("")}
+        </div>`;
+      return;
+    }
+
+    if (desc) desc.textContent = "Allowed vs blocked traffic events per access point.";
+    const rows = state.aps.map((ap) => {
+      const apEvents = state.events.filter((e) => e.ap_name === ap.name);
+      const allow = apEvents.filter((e) => e.kind === "allow").length;
+      const block = apEvents.filter(isBlockEvent).length;
+      return { ap, allow, block, total: allow + block };
+    });
+    const maxVal = Math.max(1, ...rows.map((r) => r.total));
+    root.innerHTML = `
+      <div class="chart-legend">
+        <span class="legend-item"><span class="legend-swatch" style="background:var(--ok)"></span>Allowed</span>
+        <span class="legend-item"><span class="legend-swatch" style="background:var(--danger)"></span>Blocked / Dropped</span>
+      </div>
+      <div class="hbar-list">
+        ${rows
+          .map((r) => {
+            const aPct = Math.round((r.allow / maxVal) * 100);
+            const bPct = Math.round((r.block / maxVal) * 100);
+            return `<div class="hbar-row" title="${esc(r.ap.name)}: ${r.allow} allowed, ${r.block} blocked">
+              <div class="hbar-meta">
+                <span class="hbar-label"><span class="hbar-label-text">${esc(r.ap.name)}</span></span>
+                <span class="hbar-nums">${r.allow} allow · ${r.block} block</span>
+              </div>
+              <div class="hbar-track">
+                <div class="hbar-fill-ok" style="width:${aPct}%"></div>
+                <div class="hbar-fill-block" style="width:${bPct}%"></div>
+              </div>
+            </div>`;
+          })
+          .join("")}
+      </div>`;
+  }
+
+  function renderUserWiseChart() {
+    const root = $("user-chart-body");
+    const desc = $("user-chart-desc");
+    if (!root) return;
+
+    if (state.dashUserView === "ssid") {
+      if (desc) desc.textContent = "Connected stations grouped by Wi-Fi SSID and radio band.";
+      const connected = state.clients.filter((c) => c.status === "connected");
+      if (!connected.length) {
+        root.innerHTML = `<div class="dash-empty">No wireless stations currently connected.</div>`;
+        return;
+      }
+      const bySsid = new Map();
+      for (const c of connected) {
+        const ssid = c.ssid || "Unknown SSID";
+        if (!bySsid.has(ssid)) bySsid.set(ssid, { ssid, b5: 0, b24: 0, other: 0 });
+        const entry = bySsid.get(ssid);
+        const band = String(c.band || "");
+        if (band.includes("5")) entry.b5 += 1;
+        else if (band.includes("2.4")) entry.b24 += 1;
+        else entry.other += 1;
+      }
+      const rows = [...bySsid.values()].sort((a, b) => (b.b5 + b.b24 + b.other) - (a.b5 + a.b24 + a.other));
+      const maxVal = Math.max(1, ...rows.map((r) => r.b5 + r.b24 + r.other));
+      root.innerHTML = `
+        <div class="chart-legend">
+          <span class="legend-item"><span class="legend-swatch" style="background:var(--accent)"></span>5 GHz</span>
+          <span class="legend-item"><span class="legend-swatch" style="background:var(--warn)"></span>2.4 GHz</span>
+        </div>
+        <div class="hbar-list">
+          ${rows
+            .map((r) => {
+              const total = r.b5 + r.b24 + r.other;
+              const p5 = Math.round((r.b5 / maxVal) * 100);
+              const p24 = Math.round(((r.b24 + r.other) / maxVal) * 100);
+              return `<div class="hbar-row">
+                <div class="hbar-meta">
+                  <span class="hbar-label"><span class="hbar-label-text">${esc(r.ssid)}</span></span>
+                  <span class="hbar-nums">${total} total (${r.b5} 5G · ${r.b24} 2.4G)</span>
+                </div>
+                <div class="hbar-track">
+                  <div class="hbar-fill-allow" style="width:${p5}%"></div>
+                  <div class="hbar-fill-warn" style="width:${p24}%"></div>
+                </div>
+              </div>`;
+            })
+            .join("")}
+        </div>`;
+      return;
+    }
+
+    if (desc) desc.textContent = "Allowed vs blocked traffic events per user or device.";
+    const trafficEvents = state.events.filter((e) => e.kind === "allow" || isBlockEvent(e));
+    if (!trafficEvents.length) {
+      if (!state.devices.length && !state.accounts.length) {
+        root.innerHTML = `<div class="dash-empty">No user or device activity recorded yet.</div>`;
+        return;
+      }
+      const entities = [
+        ...state.devices.map((d) => ({
+          name: d.name || d.client,
+          policies: (d.profile_names && d.profile_names.length) ? d.profile_names.length : (d.profile_name ? 1 : 0),
+          blocks: (d.blocked_categories || []).length,
+          tag: "Device",
+        })),
+        ...state.accounts.map((a) => ({
+          name: a.username,
+          policies: a.profile_name ? 1 : 0,
+          blocks: 0,
+          tag: "User",
+        })),
+      ].slice(0, 6);
+      const maxP = Math.max(1, ...entities.map((x) => x.policies + x.blocks));
+      root.innerHTML = `
+        <div class="chart-legend">
+          <span class="legend-item"><span class="legend-swatch" style="background:var(--accent)"></span>Allowed Policies</span>
+          <span class="legend-item"><span class="legend-swatch" style="background:var(--danger)"></span>Blocked Categories</span>
+          <span class="muted small">(No allow/block logs yet — showing configured rules)</span>
+        </div>
+        <div class="hbar-list">
+          ${entities
+            .map((x) => {
+              const pPct = Math.round((x.policies / maxP) * 100);
+              const bPct = Math.round((x.blocks / maxP) * 100);
+              return `<div class="hbar-row">
+                <div class="hbar-meta">
+                  <span class="hbar-label"><span class="badge badge-info">${x.tag}</span><span class="hbar-label-text">${esc(x.name)}</span></span>
+                  <span class="hbar-nums">${x.policies} allow · ${x.blocks} block</span>
+                </div>
+                <div class="hbar-track">
+                  <div class="hbar-fill-allow" style="width:${pPct}%"></div>
+                  <div class="hbar-fill-block" style="width:${bPct}%"></div>
+                </div>
+              </div>`;
+            })
+            .join("")}
+        </div>`;
+      return;
+    }
+
+    const byUser = new Map();
+    for (const e of trafficEvents) {
+      const label = resolveUserLabel(e);
+      if (!byUser.has(label)) byUser.set(label, { label, allow: 0, block: 0 });
+      const row = byUser.get(label);
+      if (e.kind === "allow") row.allow += 1;
+      else row.block += 1;
+    }
+    const rows = [...byUser.values()]
+      .sort((a, b) => (b.allow + b.block) - (a.allow + a.block))
+      .slice(0, 7);
+    const maxVal = Math.max(1, ...rows.map((r) => r.allow + r.block));
+    root.innerHTML = `
+      <div class="chart-legend">
+        <span class="legend-item"><span class="legend-swatch" style="background:var(--ok)"></span>Allowed</span>
+        <span class="legend-item"><span class="legend-swatch" style="background:var(--danger)"></span>Blocked / Dropped</span>
+      </div>
+      <div class="hbar-list">
+        ${rows
+          .map((r) => {
+            const aPct = Math.round((r.allow / maxVal) * 100);
+            const bPct = Math.round((r.block / maxVal) * 100);
+            return `<div class="hbar-row" title="${esc(r.label)}: ${r.allow} allowed, ${r.block} blocked">
+              <div class="hbar-meta">
+                <span class="hbar-label"><span class="hbar-label-text">${esc(r.label)}</span></span>
+                <span class="hbar-nums">${r.allow} allow · ${r.block} block</span>
+              </div>
+              <div class="hbar-track">
+                <div class="hbar-fill-ok" style="width:${aPct}%"></div>
+                <div class="hbar-fill-block" style="width:${bPct}%"></div>
+              </div>
+            </div>`;
+          })
+          .join("")}
+      </div>`;
+  }
+
+  function renderTrafficPosture() {
+    const root = $("traffic-posture-body");
+    if (!root) return;
+    const total = state.events.length;
+    if (!total) {
+      root.innerHTML = `<div class="dash-empty">No activity logs reported yet. Once clients browse through an AP, allow/block posture appears here.</div>`;
+      return;
+    }
+    const allow = state.events.filter((e) => e.kind === "allow").length;
+    const block = state.events.filter(isBlockEvent).length;
+    const other = Math.max(0, total - allow - block);
+
+    const r = 44;
+    const circ = 2 * Math.PI * r;
+    const allowLen = (allow / total) * circ;
+    const blockLen = (block / total) * circ;
+    const otherLen = (other / total) * circ;
+
+    // 12 chronological buckets across the loaded window
+    const sorted = [...state.events].sort((a, b) => (a.ts || 0) - (b.ts || 0));
+    const minTs = sorted[0]?.ts || 0;
+    const maxTs = sorted[sorted.length - 1]?.ts || minTs;
+    const span = Math.max(1, maxTs - minTs);
+    const buckets = Array.from({ length: 12 }, () => ({ allow: 0, block: 0, other: 0 }));
+    for (const e of sorted) {
+      const idx = span <= 1 ? 11 : Math.min(11, Math.floor((((e.ts || minTs) - minTs) / span) * 12));
+      if (e.kind === "allow") buckets[idx].allow += 1;
+      else if (isBlockEvent(e)) buckets[idx].block += 1;
+      else buckets[idx].other += 1;
+    }
+    const maxB = Math.max(1, ...buckets.map((b) => b.allow + b.block + b.other));
+
+    root.innerHTML = `
+      <div class="posture-layout">
+        <div class="donut-wrap" aria-label="Event breakdown donut chart">
+          <svg width="120" height="120" viewBox="0 0 120 120">
+            <circle cx="60" cy="60" r="${r}" fill="none" stroke="var(--bg)" stroke-width="14" />
+            <circle cx="60" cy="60" r="${r}" fill="none" stroke="var(--ok)" stroke-width="14"
+              stroke-dasharray="${allowLen.toFixed(2)} ${circ.toFixed(2)}" transform="rotate(-90 60 60)" />
+            <circle cx="60" cy="60" r="${r}" fill="none" stroke="var(--danger)" stroke-width="14"
+              stroke-dasharray="${blockLen.toFixed(2)} ${circ.toFixed(2)}"
+              stroke-dashoffset="${(-allowLen).toFixed(2)}" transform="rotate(-90 60 60)" />
+            <circle cx="60" cy="60" r="${r}" fill="none" stroke="var(--border-strong)" stroke-width="14"
+              stroke-dasharray="${otherLen.toFixed(2)} ${circ.toFixed(2)}"
+              stroke-dashoffset="${(-(allowLen + blockLen)).toFixed(2)}" transform="rotate(-90 60 60)" />
+          </svg>
+          <div class="donut-center">
+            <span class="donut-total">${total}</span>
+            <span class="donut-caption">Events</span>
+          </div>
+        </div>
+        <div class="hbar-list">
+          <div class="hbar-row">
+            <div class="hbar-meta"><span class="hbar-label"><span class="legend-swatch" style="background:var(--ok)"></span>Allowed</span><span class="hbar-nums">${allow} (${Math.round((allow / total) * 100)}%)</span></div>
+            <div class="hbar-track"><div class="hbar-fill-ok" style="width:${Math.round((allow / total) * 100)}%"></div></div>
+          </div>
+          <div class="hbar-row">
+            <div class="hbar-meta"><span class="hbar-label"><span class="legend-swatch" style="background:var(--danger)"></span>Blocked / Dropped</span><span class="hbar-nums">${block} (${Math.round((block / total) * 100)}%)</span></div>
+            <div class="hbar-track"><div class="hbar-fill-block" style="width:${Math.round((block / total) * 100)}%"></div></div>
+          </div>
+          <div class="hbar-row">
+            <div class="hbar-meta"><span class="hbar-label"><span class="legend-swatch" style="background:var(--border-strong)"></span>Sync &amp; System</span><span class="hbar-nums">${other} (${Math.round((other / total) * 100)}%)</span></div>
+            <div class="hbar-track"><div class="hbar-fill-warn" style="background:var(--border-strong);width:${Math.round((other / total) * 100)}%"></div></div>
+          </div>
+        </div>
+      </div>
+      <div class="timeline-section">
+        <div class="timeline-head">
+          <span>Activity Timeline (oldest to newest)</span>
+          <span class="num">${maxB} peak / bucket</span>
+        </div>
+        <div class="timeline-bars">
+          ${buckets
+            .map((b) => {
+              const aH = Math.round((b.allow / maxB) * 100);
+              const blkH = Math.round((b.block / maxB) * 100);
+              const oH = Math.round((b.other / maxB) * 100);
+              return `<div class="tbar-col" title="${b.allow} allow, ${b.block} block, ${b.other} sync">
+                ${oH ? `<div class="tbar-sync" style="height:${oH}%"></div>` : ""}
+                ${blkH ? `<div class="tbar-block" style="height:${blkH}%"></div>` : ""}
+                ${aH ? `<div class="tbar-allow" style="height:${aH}%"></div>` : ""}
+              </div>`;
+            })
+            .join("")}
+        </div>
+      </div>`;
+  }
+
+  function renderTopDestinations() {
+    const root = $("top-dest-body");
+    if (!root) return;
+    const blockCounts = new Map();
+    const allowCounts = new Map();
+    for (const e of state.events) {
+      const host = extractHostFromMsg(e.message);
+      if (!host) continue;
+      if (isBlockEvent(e)) blockCounts.set(host, (blockCounts.get(host) || 0) + 1);
+      else if (e.kind === "allow") allowCounts.set(host, (allowCounts.get(host) || 0) + 1);
+    }
+    const topBlocked = [...blockCounts.entries()].sort((a, b) => b[1] - a[1]).slice(0, 5);
+    const topAllowed = [...allowCounts.entries()].sort((a, b) => b[1] - a[1]).slice(0, 5);
+    const activeFilters = state.webFilters.filter((w) => w.action === "block").slice(0, 5);
+
+    const blockListHtml = topBlocked.length
+      ? topBlocked.map(([h, c]) => `<li class="dest-item"><span class="dest-host">${esc(h)}</span><span class="badge badge-off num">${c}</span></li>`).join("")
+      : activeFilters.length
+      ? activeFilters.map((f) => `<li class="dest-item"><span class="dest-host">${esc(f.name)}</span><span class="badge badge-off num">${f.domain_count || 0} domains</span></li>`).join("")
+      : `<li class="dest-item"><span class="muted small">No blocked domains yet</span></li>`;
+
+    const allowListHtml = topAllowed.length
+      ? topAllowed.map(([h, c]) => `<li class="dest-item"><span class="dest-host">${esc(h)}</span><span class="badge badge-ok num">${c}</span></li>`).join("")
+      : `<li class="dest-item"><span class="muted small">No allowed domains logged yet</span></li>`;
+
+    root.innerHTML = `
+      <div class="dest-split">
+        <div class="dest-col">
+          <h3>${topBlocked.length ? "Top Blocked Domains" : "Active Global Blocklists"}</h3>
+          <ul class="dest-list">${blockListHtml}</ul>
+        </div>
+        <div class="dest-col">
+          <h3>Top Allowed Domains</h3>
+          <ul class="dest-list">${allowListHtml}</ul>
+        </div>
+      </div>`;
+  }
+
   function renderOverview() {
+    const connected = state.clients.filter((c) => c.status === "connected");
+    const ruleClients = new Set(state.devices.filter((d) => d.enabled).map((d) => String(d.client || "").toLowerCase()));
+    const coveredCount = connected.filter((c) =>
+      ruleClients.has(String(c.mac || "").toLowerCase()) || ruleClients.has(String(c.ip || "").toLowerCase())
+    ).length;
+    const covBadge = $("dash-coverage-badge");
+    const covText = $("dash-coverage-text");
+    if (covBadge) covBadge.textContent = `${coveredCount} / ${connected.length} clients covered`;
+    if (covText) {
+      covText.textContent = connected.length
+        ? `${state.profiles.length} policies, ${state.accounts.length} user accounts, ${state.webFilters.filter((w) => w.action === "block").length} global blocklists active.`
+        : "No wireless stations connected. Onboard an AP or assign Device Rules in advance.";
+    }
+
+    renderApWiseChart();
+    renderUserWiseChart();
+    renderTrafficPosture();
+    renderTopDestinations();
+
     const apsBody = $("overview-aps-body");
     if (!state.aps.length) {
       apsBody.innerHTML = `<tr><td colspan="5" class="empty-cell">No APs enrolled yet. Open Access Points to enroll your first OpenWrt AP.</td></tr>`;
@@ -1018,20 +1427,49 @@
     refreshAll().catch((err) => toast(err.message, "error"));
   };
 
-  document.querySelectorAll(".nav-item").forEach((btn) => {
-    btn.onclick = () => {
-      document.querySelectorAll(".nav-item").forEach((b) => {
-        b.classList.remove("active");
+  function goToTab(tab) {
+    document.querySelectorAll(".nav-item").forEach((b) => {
+      const match = b.dataset.tab === tab;
+      b.classList.toggle("active", match);
+      if (match) {
+        b.setAttribute("aria-current", "page");
+        $("page-title").textContent = b.querySelector("span")?.textContent || b.textContent;
+      } else {
         b.removeAttribute("aria-current");
-      });
-      btn.classList.add("active");
-      btn.setAttribute("aria-current", "page");
-      const tab = btn.dataset.tab;
-      state.tab = tab;
-      document.querySelectorAll(".tab-panel").forEach((p) => p.classList.add("hidden"));
-      $(`tab-${tab}`).classList.remove("hidden");
-      $("page-title").textContent = btn.querySelector("span")?.textContent || btn.textContent;
-      setDrawerOpen(false);
+      }
+    });
+    state.tab = tab;
+    document.querySelectorAll(".tab-panel").forEach((p) => p.classList.add("hidden"));
+    $(`tab-${tab}`)?.classList.remove("hidden");
+    setDrawerOpen(false);
+  }
+
+  document.querySelectorAll(".nav-item").forEach((btn) => {
+    btn.onclick = () => goToTab(btn.dataset.tab);
+  });
+
+  $("dash-onboard-ap")?.addEventListener("click", () => goToTab("aps"));
+  $("dash-manage-clients")?.addEventListener("click", () => goToTab("clients"));
+  $("dash-view-aps")?.addEventListener("click", () => goToTab("aps"));
+  $("dash-view-events")?.addEventListener("click", () => goToTab("events"));
+  $("dash-view-recent-events")?.addEventListener("click", () => goToTab("events"));
+  $("dash-view-categories")?.addEventListener("click", () => goToTab("categories"));
+  $("dash-export-csv")?.addEventListener("click", () => exportEvents("csv"));
+  $("dash-export-json")?.addEventListener("click", () => exportEvents("json"));
+
+  document.querySelectorAll("[data-ap-view]").forEach((btn) => {
+    btn.onclick = () => {
+      state.dashApView = btn.dataset.apView;
+      document.querySelectorAll("[data-ap-view]").forEach((b) => b.classList.toggle("active", b === btn));
+      renderApWiseChart();
+    };
+  });
+
+  document.querySelectorAll("[data-user-view]").forEach((btn) => {
+    btn.onclick = () => {
+      state.dashUserView = btn.dataset.userView;
+      document.querySelectorAll("[data-user-view]").forEach((b) => b.classList.toggle("active", b === btn));
+      renderUserWiseChart();
     };
   });
 
