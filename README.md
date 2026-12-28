@@ -1,5 +1,10 @@
 # OpenWrt AppGate — Open-Source Community Edition
 
+[![Release](https://img.shields.io/github/v/release/Kuthes/openwrt-ztna)](https://github.com/Kuthes/openwrt-ztna/releases)
+[![Build and Release](https://github.com/Kuthes/openwrt-ztna/actions/workflows/release.yml/badge.svg)](https://github.com/Kuthes/openwrt-ztna/actions/workflows/release.yml)
+[![License](https://img.shields.io/badge/License-Apache_2.0-blue.svg)](LICENSE)
+[![OpenWrt](https://img.shields.io/badge/OpenWrt-23.05%2B%20(fw4%2Fnftables)-00B5E2.svg)](OPENWRT_AP_REQUIREMENTS.md)
+
 An open-source, vendor-neutral **default-deny browser & single-application access controller** for **OpenWrt 23.05+ (`fw4` / `nftables`)** APs, multi-browser clients (**Firefox MV2**, **Chrome / Edge / Brave MV3**, plus a local **5-tuple Python `asyncio` helper**), and **Windows / Linux Single-App Enforcer Agents** (**Tally**, **Outlook**, **Microsoft Teams**, **Microsoft 365**).
 
 All forward traffic from wireless/LAN clients is **blocked by default** (`table inet appgate`, `hook forward priority -10`) except essential infrastructure (DNS, NTP, ICMP diagnostics, LAN/multicast). Only authenticated clients using the AppGate extensions, local helper, or host `app-agent` can open outbound connections—either directly via timed `nftables` grants (4-tuple or 5-tuple) or through the AP's authenticated SOCKS5 / HTTP CONNECT proxies, optionally restricted to a single application's domains/CIDRs/ports by **AP Policy Profiles**.
