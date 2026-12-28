@@ -34,6 +34,12 @@ Check your AP's architecture by running:
 uname -m
 ```
 
+### Tested AP Models
+
+| Model | Architecture | Total RAM | Notes |
+| :--- | :--- | :--- | :--- |
+| **EdgeCore EAP111** | `aarch64` (`arm64`) | `490,960 kB` (~479.5 MB) | Verified live with `appgated` (`~18.8 MB` RSS), `nftables` (`table inet appgate`), multi-client Device Rules, OTA updates, and Data Consumption telemetry. |
+
 ---
 
 ## 3. Hardware Resource Minimums

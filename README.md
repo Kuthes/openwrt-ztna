@@ -302,3 +302,47 @@ go test ./...
    nft list set inet appgate allow5
    ```
 4. Check the extension popup **Decision Log** for `grant-ok` / `proxy` / `proxy-auth` entries and zero `grant-fail` or `proxy-error` entries.
+
+---
+
+## 7. Real-World Hardware Validation & Measurements
+
+Measured on live lab hardware (2026-12-28) running OpenWrt (`fw4` / `nftables`) and AppGate Central (`v0.1.0`):
+
+### Tested AP Hardware
+
+| AP Model | CPU Arch | Total RAM | Free RAM (Idle + AppGate) | Status |
+| :--- | :--- | :--- | :--- | :--- |
+| **EdgeCore EAP111** | `aarch64` (`arm64`) | `490,960 kB` (~479.5 MB), Swap `0` | `261,416 kB` free (`315,404 kB` available) | Verified live (Wi-Fi + Central Sync + OTA + `nftables`) |
+
+### Real `nftables` Firewall Enforcement (`EdgeCore EAP111`)
+
+Observed `nft list chain inet appgate forward` (`hook forward priority filter - 10`):
+- **Per-device block counters:** `ether saddr 9a:cc:df:7d:78:04 ip daddr @dev_blk_9a_cc_df_7d_78_04 ... log prefix "appgate-block-dev " counter packets 149 bytes 8940 drop`
+- **Default-deny catch-all:** `limit rate 5/second log prefix "appgate-drop " counter packets 4318 bytes 258568 drop`
+- **Active dynamic sets:** `allow4`, `allow5`, `web_block4`, `dev_allow_github`, `dev_allow_m365`, `dev_allow_whatsapp`, `dev_allow_youtube`, `dev_allow_reddit`, `dev_allow_slack`, `dev_allow_os_essentials`.
+
+### CPU, RAM & Latency Measurements
+
+| Component | Host | Measured Footprint / Latency |
+| :--- | :--- | :--- |
+| **`appgated`** (Go binary) | EdgeCore EAP111 (`aarch64`) | `19,288 kB` (~`18.8 MB`) `VmRSS`, `9` threads; local `/api/v1/health` latency `1.45 ms` (`0.001450s`) |
+| **`appgate-sync.sh`** (BusyBox `ash`) | EdgeCore EAP111 (`aarch64`) | `1,400 kB` VSZ |
+| **`appgate-central.exe`** (Rust binary) | Windows 11 (`x86_64`) | `8.09 MB` working-set RAM (`1.42s` cumulative CPU) |
+
+*(Note: Raw `iperf3` proxy throughput benchmarks have not been measured yet.)*
+
+### Multi-Client Validation
+
+Verified simultaneously on **EdgeCore EAP111** with two client devices under separate Device Rules:
+- **Android (`Saurabh-s-M55`, `9a:cc:df:7d:78:04`, `192.168.0.58`, 5 GHz):** Allowed `os_essentials`, `search_engines`, `social_media`, `whatsapp`, `youtube`, `reddit`; observed `192.60 MB` (`185.39 MB` down / `7.21 MB` up) in live Data Consumption telemetry while unpermitted flows were dropped.
+- **Windows Laptop (`LAPTOP-P1F600U7`, `38:8d:3d:56:ec:54`, `192.168.0.24`):** Allowed `github`, `m365`, `slack`, `pinterest` plus browser extension modes.
+
+### Automated Test & Agent Compatibility Results
+
+| Component / Suite | Environment | Result |
+| :--- | :--- | :--- |
+| **`ap` Go Suite (`go test ./...`)** | Windows (`go1.27.5`) | Passed across all 5 tested packages (`config`, `grant`, `nft`, `policy`, `proxy`) |
+| **`central-server` Rust Suite (`cargo test`)** | Windows (`x86_64-pc-windows-msvc`) | `6 passed; 0 failed` |
+| **`client-helper` Python Suite** | Windows (`Python 3.15`) | `7 passed; 0 failed` |
+| **`app-agent` Python Suite** | Windows (non-elevated shell) | `16 passed`, `1 skipped` (Linux-only test), `1 error` (`test_windows_live_loopback_tcp_and_udp`: `GetExtendedTCPTable` returned `ERROR_ACCESS_DENIED (5)` without Administrator elevation). Live Linux `cgroup v2` / `NFQUEUE` runtime is verified by unit tests only and has not yet been tested on a live Linux client. |
