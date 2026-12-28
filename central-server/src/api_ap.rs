@@ -295,6 +295,31 @@ pub async fn post_heartbeat(
     Json(json!({ "ok": true, "config_version": current_ver })).into_response()
 }
 
+#[derive(Deserialize)]
+pub struct UsageUploadRequest {
+    #[serde(default)]
+    pub usage: Vec<crate::db::TrafficUsageInput>,
+}
+
+pub async fn post_usage(
+    State(state): State<AppState>,
+    headers: HeaderMap,
+    Json(req): Json<UsageUploadRequest>,
+) -> Response {
+    let (ap_id, site_id, _ap_name) = match auth_ap(&headers, &state) {
+        Ok(x) => x,
+        Err(r) => return r,
+    };
+    match state.db.upsert_traffic_usage(site_id, ap_id, req.usage) {
+        Ok(count) => Json(json!({ "ok": true, "accepted": count })).into_response(),
+        Err(e) => (
+            StatusCode::INTERNAL_SERVER_ERROR,
+            Json(json!({ "error": e.to_string() })),
+        )
+            .into_response(),
+    }
+}
+
 pub async fn post_events(
     State(state): State<AppState>,
     headers: HeaderMap,

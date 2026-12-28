@@ -121,12 +121,19 @@ func (d *SafeDialer) DialContext(ctx context.Context, host string, port uint16) 
 
 // Relay copies bytes bidirectionally between a and b, propagating half-close (CloseWrite).
 func Relay(a, b net.Conn) {
+	RelayWithUsage(a, b, "", "")
+}
+
+// RelayWithUsage copies bytes bidirectionally between client and upstream while recording usage.
+func RelayWithUsage(client, upstream net.Conn, clientAddr, targetHost string) {
 	var wg sync.WaitGroup
+	var txBytes, rxBytes int64
 	wg.Add(2)
 
-	copyHalf := func(dst, src net.Conn) {
+	copyHalf := func(dst, src net.Conn, out *int64) {
 		defer wg.Done()
-		_, _ = io.Copy(dst, src)
+		n, _ := io.Copy(dst, src)
+		*out = n
 		if cw, ok := dst.(interface{ CloseWrite() error }); ok {
 			_ = cw.CloseWrite()
 		} else {
@@ -134,7 +141,11 @@ func Relay(a, b net.Conn) {
 		}
 	}
 
-	go copyHalf(b, a)
-	go copyHalf(a, b)
+	go copyHalf(upstream, client, &txBytes)
+	go copyHalf(client, upstream, &rxBytes)
 	wg.Wait()
+
+	if clientAddr != "" && (rxBytes > 0 || txBytes > 0) {
+		DefaultUsageTracker.Record(clientAddr, targetHost, uint64(rxBytes), uint64(txBytes))
+	}
 }

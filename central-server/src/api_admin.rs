@@ -708,3 +708,17 @@ pub async fn list_events(
         Err(e) => err_resp(StatusCode::INTERNAL_SERVER_ERROR, e.to_string()),
     }
 }
+
+pub async fn list_usage(
+    State(state): State<AppState>,
+    jar: CookieJar,
+    Path(site_id): Path<i64>,
+) -> Response {
+    if let Err(r) = require_admin(&jar, &state) {
+        return r;
+    }
+    match state.db.list_traffic_usage(site_id) {
+        Ok(usage) => Json(json!({ "usage": usage })).into_response(),
+        Err(e) => err_resp(StatusCode::INTERNAL_SERVER_ERROR, e.to_string()),
+    }
+}

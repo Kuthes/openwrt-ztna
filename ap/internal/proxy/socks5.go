@@ -260,7 +260,7 @@ func (s *SOCKS5Server) handleConn(ctx context.Context, client net.Conn) {
 	if s.cfg.LogProxy {
 		s.logger.Printf("socks5 %s user=%q -> %s:%d ok", client.RemoteAddr(), acc.Username, dstHost, dport)
 	}
-	Relay(client, upstream)
+	RelayWithUsage(client, upstream, client.RemoteAddr().String(), dstHost)
 }
 
 func mapDialErrorToSOCKS(err error) byte {

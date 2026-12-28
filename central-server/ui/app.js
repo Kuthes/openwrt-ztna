@@ -11,9 +11,11 @@
     accounts: [],
     devices: [],
     events: [],
+    usage: [],
     tab: "overview",
     dashApView: "fleet",
     dashUserView: "users",
+    dashUsageView: "device",
   };
 
   const $ = (id) => document.getElementById(id);
@@ -164,7 +166,7 @@
     }
     try {
       const limit = Number($("events-limit")?.value || 100);
-      const [site, aps, clients, profiles, webFilters, accounts, devices, events] = await Promise.all([
+      const [site, aps, clients, profiles, webFilters, accounts, devices, events, usage] = await Promise.all([
         api(`/api/v1/admin/sites/${state.siteId}`),
         api(`/api/v1/admin/sites/${state.siteId}/aps`),
         api(`/api/v1/admin/sites/${state.siteId}/clients`),
@@ -173,6 +175,7 @@
         api(`/api/v1/admin/sites/${state.siteId}/accounts`),
         api(`/api/v1/admin/sites/${state.siteId}/devices`),
         api(`/api/v1/admin/sites/${state.siteId}/events?limit=${limit}`),
+        api(`/api/v1/admin/sites/${state.siteId}/usage`),
       ]);
       state.site = site;
       state.aps = aps.aps || [];
@@ -182,6 +185,7 @@
       state.accounts = accounts.accounts || [];
       state.devices = devices.devices || [];
       state.events = events.events || [];
+      state.usage = usage.usage || [];
       renderAll();
     } finally {
       if (refreshBtn) {
@@ -626,6 +630,190 @@
       </div>`;
   }
 
+  function toMb(bytes) {
+    return Number(bytes || 0) / (1024 * 1024);
+  }
+
+  function fmtMb(bytes) {
+    return `${toMb(bytes).toFixed(2)} MB`;
+  }
+
+  function exportUsage(format) {
+    if (!state.usage.length) {
+      toast("No data consumption records to export", "error");
+      return;
+    }
+    const stamp = new Date().toISOString().replace(/[:.]/g, "-").slice(0, 19);
+    const enriched = state.usage.map((u) => ({
+      device_name: u.device_name,
+      client_mac: u.client_mac,
+      client_ip: u.client_ip,
+      ap_name: u.ap_name,
+      app_name: u.app_name,
+      download_mb: Number(toMb(u.rx_bytes).toFixed(3)),
+      upload_mb: Number(toMb(u.tx_bytes).toFixed(3)),
+      total_mb: Number(toMb(u.rx_bytes + u.tx_bytes).toFixed(3)),
+      updated_at: u.updated_at ? new Date(u.updated_at * 1000).toISOString() : "",
+    }));
+    if (format === "json") {
+      downloadFile(`appgate-data-usage-${stamp}.json`, JSON.stringify({ usage: enriched }, null, 2), "application/json");
+      toast(`Exported ${enriched.length} usage records as JSON`);
+      return;
+    }
+    const header = ["Device", "MAC", "IP", "AP", "Application", "Download (MB)", "Upload (MB)", "Total (MB)", "Updated"];
+    const lines = [
+      header.map(csvCell).join(","),
+      ...enriched.map((r) =>
+        [r.device_name, r.client_mac, r.client_ip, r.ap_name, r.app_name, r.download_mb, r.upload_mb, r.total_mb, r.updated_at]
+          .map(csvCell)
+          .join(",")
+      ),
+    ];
+    downloadFile(`appgate-data-usage-${stamp}.csv`, lines.join("\r\n"), "text/csv;charset=utf-8");
+    toast(`Exported ${enriched.length} usage records as CSV`);
+  }
+
+  function renderUsageReport() {
+    const root = $("usage-report-body");
+    const desc = $("usage-report-desc");
+    if (!root) return;
+    if (!state.usage.length) {
+      root.innerHTML = `<div class="dash-empty">No data consumption telemetry reported yet. Once APs push station or proxy counters, per-device and per-application MB totals appear here.</div>`;
+      return;
+    }
+
+    if (state.dashUsageView === "table") {
+      if (desc) desc.textContent = "Detailed download, upload, and total consumption (MB) by device and application.";
+      root.innerHTML = `
+        <div class="table-wrap">
+          <table>
+            <thead>
+              <tr>
+                <th>Device</th>
+                <th>MAC / IP</th>
+                <th>Application</th>
+                <th>Download (MB)</th>
+                <th>Upload (MB)</th>
+                <th>Total (MB)</th>
+                <th>AP</th>
+                <th>Updated</th>
+              </tr>
+            </thead>
+            <tbody>
+              ${state.usage
+                .map((u) => {
+                  const idStr = u.client_mac || u.client_ip || "-";
+                  return `<tr>
+                    <td><strong>${esc(u.device_name || idStr)}</strong></td>
+                    <td class="mono muted">${esc(idStr)}</td>
+                    <td><span class="badge badge-info">${esc(u.app_name)}</span></td>
+                    <td class="mono num">${toMb(u.rx_bytes).toFixed(2)}</td>
+                    <td class="mono num">${toMb(u.tx_bytes).toFixed(2)}</td>
+                    <td class="mono num"><strong>${toMb(u.rx_bytes + u.tx_bytes).toFixed(2)}</strong></td>
+                    <td class="muted">${esc(u.ap_name)}</td>
+                    <td class="muted num">${fmtTime(u.updated_at)}</td>
+                  </tr>`;
+                })
+                .join("")}
+            </tbody>
+          </table>
+        </div>`;
+      return;
+    }
+
+    const byKey = new Map();
+    if (state.dashUsageView === "device") {
+      if (desc) desc.textContent = "Total download and upload volume (MB) grouped by client device.";
+      for (const u of state.usage) {
+        // Prefer per-app sum if proxy records exist for this client; otherwise use Wi-Fi Total so we don't double-count
+        const key = u.client_mac || u.client_ip || u.device_name || "unknown";
+        if (!byKey.has(key)) {
+          byKey.set(key, { label: u.device_name || key, wifiRx: 0, wifiTx: 0, appRx: 0, appTx: 0, apps: new Set() });
+        }
+        const row = byKey.get(key);
+        if (u.app_name === "Wi-Fi Total") {
+          row.wifiRx += Number(u.rx_bytes || 0);
+          row.wifiTx += Number(u.tx_bytes || 0);
+        } else {
+          row.appRx += Number(u.rx_bytes || 0);
+          row.appTx += Number(u.tx_bytes || 0);
+          row.apps.add(u.app_name);
+        }
+      }
+      const rows = [...byKey.values()]
+        .map((r) => {
+          const rx = r.wifiRx > 0 ? r.wifiRx : r.appRx;
+          const tx = r.wifiTx > 0 ? r.wifiTx : r.appTx;
+          return { label: r.label, rx, tx, total: rx + tx, sub: r.apps.size ? `${r.apps.size} app${r.apps.size === 1 ? "" : "s"}` : "Wi-Fi total" };
+        })
+        .sort((a, b) => b.total - a.total)
+        .slice(0, 8);
+      const maxVal = Math.max(1, ...rows.map((r) => r.total));
+      root.innerHTML = `
+        <div class="chart-legend">
+          <span class="legend-item"><span class="legend-swatch" style="background:var(--accent)"></span>Download (MB)</span>
+          <span class="legend-item"><span class="legend-swatch" style="background:var(--warn)"></span>Upload (MB)</span>
+        </div>
+        <div class="hbar-list">
+          ${rows
+            .map((r) => {
+              const dPct = Math.round((r.rx / maxVal) * 100);
+              const uPct = Math.round((r.tx / maxVal) * 100);
+              return `<div class="hbar-row" title="${esc(r.label)}: ${fmtMb(r.rx)} down, ${fmtMb(r.tx)} up">
+                <div class="hbar-meta">
+                  <span class="hbar-label"><span class="hbar-label-text">${esc(r.label)}</span><span class="muted small">(${r.sub})</span></span>
+                  <span class="hbar-nums">${toMb(r.rx).toFixed(2)} down · ${toMb(r.tx).toFixed(2)} up · <strong>${fmtMb(r.total)}</strong></span>
+                </div>
+                <div class="hbar-track">
+                  <div class="hbar-fill-allow" style="width:${dPct}%"></div>
+                  <div class="hbar-fill-warn" style="width:${uPct}%"></div>
+                </div>
+              </div>`;
+            })
+            .join("")}
+        </div>`;
+      return;
+    }
+
+    if (desc) desc.textContent = "Total download and upload volume (MB) grouped by application.";
+    for (const u of state.usage) {
+      const app = u.app_name || "Unknown";
+      if (!byKey.has(app)) byKey.set(app, { label: app, rx: 0, tx: 0, devices: new Set() });
+      const row = byKey.get(app);
+      row.rx += Number(u.rx_bytes || 0);
+      row.tx += Number(u.tx_bytes || 0);
+      row.devices.add(u.client_mac || u.client_ip || u.device_name);
+    }
+    const rows = [...byKey.values()]
+      .map((r) => ({ ...r, total: r.rx + r.tx }))
+      .sort((a, b) => b.total - a.total)
+      .slice(0, 8);
+    const maxVal = Math.max(1, ...rows.map((r) => r.total));
+    root.innerHTML = `
+      <div class="chart-legend">
+        <span class="legend-item"><span class="legend-swatch" style="background:var(--accent)"></span>Download (MB)</span>
+        <span class="legend-item"><span class="legend-swatch" style="background:var(--warn)"></span>Upload (MB)</span>
+      </div>
+      <div class="hbar-list">
+        ${rows
+          .map((r) => {
+            const dPct = Math.round((r.rx / maxVal) * 100);
+            const uPct = Math.round((r.tx / maxVal) * 100);
+            return `<div class="hbar-row" title="${esc(r.label)}: ${fmtMb(r.rx)} down, ${fmtMb(r.tx)} up">
+              <div class="hbar-meta">
+                <span class="hbar-label"><span class="hbar-label-text">${esc(r.label)}</span><span class="muted small">(${r.devices.size} device${r.devices.size === 1 ? "" : "s"})</span></span>
+                <span class="hbar-nums">${toMb(r.rx).toFixed(2)} down · ${toMb(r.tx).toFixed(2)} up · <strong>${fmtMb(r.total)}</strong></span>
+              </div>
+              <div class="hbar-track">
+                <div class="hbar-fill-allow" style="width:${dPct}%"></div>
+                <div class="hbar-fill-warn" style="width:${uPct}%"></div>
+              </div>
+            </div>`;
+          })
+          .join("")}
+      </div>`;
+  }
+
   function renderOverview() {
     const connected = state.clients.filter((c) => c.status === "connected");
     const ruleClients = new Set(state.devices.filter((d) => d.enabled).map((d) => String(d.client || "").toLowerCase()));
@@ -645,6 +833,7 @@
     renderUserWiseChart();
     renderTrafficPosture();
     renderTopDestinations();
+    renderUsageReport();
 
     const apsBody = $("overview-aps-body");
     if (!state.aps.length) {
@@ -1484,6 +1673,17 @@
       renderUserWiseChart();
     };
   });
+
+  document.querySelectorAll("[data-usage-view]").forEach((btn) => {
+    btn.onclick = () => {
+      state.dashUsageView = btn.dataset.usageView;
+      document.querySelectorAll("[data-usage-view]").forEach((b) => b.classList.toggle("active", b === btn));
+      renderUsageReport();
+    };
+  });
+
+  $("usage-export-csv")?.addEventListener("click", () => exportUsage("csv"));
+  $("usage-export-json")?.addEventListener("click", () => exportUsage("json"));
 
   $("modal-close").onclick = closeModal;
   $("modal-backdrop").onclick = (e) => {

@@ -125,9 +125,12 @@ func main() {
 	if cfg.GrantEnabled {
 		grantAddr := fmt.Sprintf("0.0.0.0:%d", cfg.GrantPort)
 		grantHandler := grant.NewHandler(cfg, nftMgr, resolver, nil, eng, logger)
+		apiMux := http.NewServeMux()
+		apiMux.HandleFunc("/api/v1/usage", proxy.DefaultUsageTracker.HandleUsage)
+		apiMux.Handle("/", grantHandler)
 		grantSrv := &http.Server{
 			Addr:              grantAddr,
-			Handler:           grantHandler,
+			Handler:           apiMux,
 			ReadHeaderTimeout: 10 * time.Second,
 			IdleTimeout:       60 * time.Second,
 		}

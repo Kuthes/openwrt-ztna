@@ -259,6 +259,70 @@ while true; do
 		-d "{\"applied_version\":${CUR_VER:-0},\"active_grants4\":${G4:-0},\"active_grants5\":${G5:-0},\"clients\":${CLIENTS_JSON:-[]}}" \
 		"$CENTRAL_URL/api/v1/ap/heartbeat" >/dev/null 2>&1 || true
 
+	# Collect per-station Wi-Fi RX/TX bytes + per-app proxy usage and push to Central Server
+	WIFI_USAGE=$(awk '
+		BEGIN {
+			while ((getline line < "/tmp/dhcp.leases") > 0) {
+				n = split(line, f, " ")
+				if (n >= 4) dhcp_ip[tolower(f[2])] = f[3]
+			}
+			close("/tmp/dhcp.leases")
+			while ((getline line < "/proc/net/arp") > 0) {
+				n = split(line, f, " ")
+				if (n >= 4 && f[4] ~ /:/ && f[4] != "00:00:00:00:00:00") {
+					m = tolower(f[4]); if (!(m in dhcp_ip)) dhcp_ip[m] = f[1]
+				}
+			}
+			close("/proc/net/arp")
+			cmd = "iw dev 2>/dev/null"
+			while ((cmd | getline line) > 0) {
+				if (line ~ /Interface /) { split(line, f, " "); ifaces[++nif] = f[2] }
+			}
+			close(cmd)
+			out = ""
+			for (i = 1; i <= nif; i++) {
+				mac = ""; rx = 0; tx = 0
+				scmd = "iw dev " ifaces[i] " station dump 2>/dev/null"
+				while ((scmd | getline sline) > 0) {
+					if (sline ~ /^Station /) {
+						if (mac != "" && (rx > 0 || tx > 0)) {
+							entry = "{\"client_mac\":\"" mac "\",\"client_ip\":\"" dhcp_ip[mac] "\",\"app_name\":\"Wi-Fi Total\",\"rx_bytes\":" rx ",\"tx_bytes\":" tx "}"
+							out = (out == "") ? entry : out "," entry
+						}
+						split(sline, f, " "); mac = tolower(f[2]); rx = 0; tx = 0
+					} else if (sline ~ /^[ \t]*rx bytes:[ \t]+/) {
+						split(sline, f, " "); rx = f[3] + 0
+					} else if (sline ~ /^[ \t]*tx bytes:[ \t]+/) {
+						split(sline, f, " "); tx = f[3] + 0
+					}
+				}
+				close(scmd)
+				if (mac != "" && (rx > 0 || tx > 0)) {
+					entry = "{\"client_mac\":\"" mac "\",\"client_ip\":\"" dhcp_ip[mac] "\",\"app_name\":\"Wi-Fi Total\",\"rx_bytes\":" rx ",\"tx_bytes\":" tx "}"
+					out = (out == "") ? entry : out "," entry
+				}
+			}
+			print out
+		}
+	' /dev/null 2>/dev/null || echo "")
+
+	PROXY_USAGE=$(curl -sS -m 3 http://127.0.0.1:8080/api/v1/usage 2>/dev/null | sed -n 's/.*"usage":\[\(.*\)\].*/\1/p' || echo "")
+	COMBINED_USAGE="$WIFI_USAGE"
+	if [ -n "$PROXY_USAGE" ]; then
+		if [ -n "$COMBINED_USAGE" ]; then
+			COMBINED_USAGE="$COMBINED_USAGE,$PROXY_USAGE"
+		else
+			COMBINED_USAGE="$PROXY_USAGE"
+		fi
+	fi
+	if [ -n "$COMBINED_USAGE" ]; then
+		curl -sS -m 5 -X POST \
+			-H "Authorization: Bearer $AP_TOKEN" \
+			-H "Content-Type: application/json" \
+			-d "{\"usage\":[$COMBINED_USAGE]}" \
+			"$CENTRAL_URL/api/v1/ap/usage" >/dev/null 2>&1 || true
+	fi
+
 	# Ship recent block/allow nft logs from dmesg (enriched with MAC + resolved domain from dnsmasq.log)
 	LAST_LOG_FILE="/tmp/appgate-last-dmesg"
 	PREV_LINE=""

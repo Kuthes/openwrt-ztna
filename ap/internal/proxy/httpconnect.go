@@ -226,7 +226,7 @@ func (s *HTTPConnectServer) handleConnect(w http.ResponseWriter, r *http.Request
 	}
 
 	wrapped := &bufferedConn{Conn: clientConn, r: bufrw.Reader}
-	Relay(wrapped, upstream)
+	RelayWithUsage(wrapped, upstream, r.RemoteAddr, host)
 }
 
 func (s *HTTPConnectServer) handlePlainHTTP(w http.ResponseWriter, r *http.Request, acc *policy.AccountEntry) {

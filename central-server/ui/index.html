@@ -197,6 +197,25 @@
             </div>
           </div>
 
+          <div class="card">
+            <div class="card-header">
+              <div class="card-header-titles">
+                <h2>Data Consumption (MB)</h2>
+                <p id="usage-report-desc" class="card-desc">Cumulative download and upload volume per device and per application.</p>
+              </div>
+              <div class="toolbar">
+                <div class="seg-group" role="group" aria-label="Data consumption view">
+                  <button class="seg-btn active" type="button" data-usage-view="device">By Device</button>
+                  <button class="seg-btn" type="button" data-usage-view="app">By Application</button>
+                  <button class="seg-btn" type="button" data-usage-view="table">Detail Table</button>
+                </div>
+                <button id="usage-export-csv" class="btn btn-ghost btn-sm" type="button">Export CSV</button>
+                <button id="usage-export-json" class="btn btn-ghost btn-sm" type="button">Export JSON</button>
+              </div>
+            </div>
+            <div id="usage-report-body" class="card-body"></div>
+          </div>
+
           <div class="overview-grid">
             <div class="card">
               <div class="card-header">

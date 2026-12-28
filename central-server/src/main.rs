@@ -111,16 +111,21 @@ pub fn build_router(state: AppState) -> Router {
             "/api/v1/admin/web-filters/:id/sync",
             post(api_admin::sync_web_filter_feed),
         )
-        // Events
+        // Events & Usage
         .route(
             "/api/v1/admin/sites/:site_id/events",
             get(api_admin::list_events),
+        )
+        .route(
+            "/api/v1/admin/sites/:site_id/usage",
+            get(api_admin::list_usage),
         )
         // AP pull-sync & zero-touch enrollment API
         .route("/api/v1/ap/enroll", post(api_ap::enroll_ap))
         .route("/api/v1/ap/config", get(api_ap::get_ap_config))
         .route("/api/v1/ap/binary", get(api_ap::get_ap_binary))
         .route("/api/v1/ap/heartbeat", post(api_ap::post_heartbeat))
+        .route("/api/v1/ap/usage", post(api_ap::post_usage))
         .route("/api/v1/ap/events", post(api_ap::post_events))
         .layer(RequestBodyLimitLayer::new(1024 * 1024))
         .with_state(state)

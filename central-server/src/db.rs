@@ -597,7 +597,24 @@ impl Db {
                 message TEXT NOT NULL
             );
 
-            CREATE INDEX IF NOT EXISTS idx_ap_events_ap_ts ON ap_events(ap_id, ts DESC);",
+            CREATE INDEX IF NOT EXISTS idx_ap_events_ap_ts ON ap_events(ap_id, ts DESC);
+
+            CREATE TABLE IF NOT EXISTS traffic_usage (
+                id              INTEGER PRIMARY KEY AUTOINCREMENT,
+                site_id         INTEGER NOT NULL REFERENCES sites(id) ON DELETE CASCADE,
+                ap_id           INTEGER NOT NULL REFERENCES aps(id) ON DELETE CASCADE,
+                client_mac      TEXT NOT NULL DEFAULT '',
+                client_ip       TEXT NOT NULL DEFAULT '',
+                app_name        TEXT NOT NULL,
+                total_rx_bytes  INTEGER NOT NULL DEFAULT 0,
+                total_tx_bytes  INTEGER NOT NULL DEFAULT 0,
+                last_rx_bytes   INTEGER NOT NULL DEFAULT 0,
+                last_tx_bytes   INTEGER NOT NULL DEFAULT 0,
+                updated_at      INTEGER NOT NULL,
+                UNIQUE(site_id, ap_id, client_mac, client_ip, app_name)
+            );
+
+            CREATE INDEX IF NOT EXISTS idx_traffic_usage_site ON traffic_usage(site_id, updated_at DESC);",
         )?;
         // Safe migration for existing DBs created before blocked_categories existed on device_rules.
         let _ = conn.execute(
@@ -2430,4 +2447,122 @@ impl Db {
         })?;
         rows.collect()
     }
+
+    pub fn upsert_traffic_usage(
+        &self,
+        site_id: i64,
+        ap_id: i64,
+        items: Vec<TrafficUsageInput>,
+    ) -> Result<usize, rusqlite::Error> {
+        let now = now_unix();
+        let conn = self.conn.lock().unwrap();
+        let mut count = 0usize;
+        for item in items {
+            let mut mac = item.client_mac.trim().to_lowercase();
+            let ip = item.client_ip.trim().to_string();
+            let app = item.app_name.trim().to_string();
+            if app.is_empty() || (mac.is_empty() && ip.is_empty()) {
+                continue;
+            }
+            if mac.is_empty() && !ip.is_empty() {
+                mac = conn
+                    .query_row(
+                        "SELECT mac FROM ap_clients WHERE ap_id = ?1 AND ip = ?2 ORDER BY last_seen_at DESC LIMIT 1",
+                        params![ap_id, ip],
+                        |r| r.get::<_, String>(0),
+                    )
+                    .unwrap_or_default();
+            }
+            let new_rx = item.rx_bytes.max(0);
+            let new_tx = item.tx_bytes.max(0);
+
+            let existing: Option<(i64, i64, i64, i64, i64)> = conn
+                .query_row(
+                    "SELECT id, total_rx_bytes, total_tx_bytes, last_rx_bytes, last_tx_bytes
+                     FROM traffic_usage
+                     WHERE site_id = ?1 AND ap_id = ?2 AND client_mac = ?3 AND client_ip = ?4 AND app_name = ?5",
+                    params![site_id, ap_id, mac, ip, app],
+                    |r| Ok((r.get(0)?, r.get(1)?, r.get(2)?, r.get(3)?, r.get(4)?)),
+                )
+                .ok();
+
+            if let Some((row_id, mut total_rx, mut total_tx, last_rx, last_tx)) = existing {
+                total_rx += if new_rx >= last_rx { new_rx - last_rx } else { new_rx };
+                total_tx += if new_tx >= last_tx { new_tx - last_tx } else { new_tx };
+                conn.execute(
+                    "UPDATE traffic_usage
+                     SET total_rx_bytes = ?1, total_tx_bytes = ?2, last_rx_bytes = ?3, last_tx_bytes = ?4, updated_at = ?5
+                     WHERE id = ?6",
+                    params![total_rx, total_tx, new_rx, new_tx, now, row_id],
+                )?;
+            } else {
+                conn.execute(
+                    "INSERT INTO traffic_usage
+                     (site_id, ap_id, client_mac, client_ip, app_name, total_rx_bytes, total_tx_bytes, last_rx_bytes, last_tx_bytes, updated_at)
+                     VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?6, ?7, ?8)",
+                    params![site_id, ap_id, mac, ip, app, new_rx, new_tx, now],
+                )?;
+            }
+            count += 1;
+        }
+        Ok(count)
+    }
+
+    pub fn list_traffic_usage(&self, site_id: i64) -> Result<Vec<TrafficUsageRow>, rusqlite::Error> {
+        let conn = self.conn.lock().unwrap();
+        let mut stmt = conn.prepare(
+            "SELECT u.ap_id, a.name, u.client_mac, u.client_ip, u.app_name,
+                    u.total_rx_bytes, u.total_tx_bytes, u.updated_at,
+                    COALESCE(
+                        NULLIF((SELECT d.name FROM device_rules d WHERE d.site_id = u.site_id AND (LOWER(d.client) = u.client_mac OR d.client = u.client_ip) LIMIT 1), ''),
+                        NULLIF((SELECT c.hostname FROM ap_clients c WHERE c.ap_id = u.ap_id AND (c.mac = u.client_mac OR c.ip = u.client_ip) ORDER BY c.last_seen_at DESC LIMIT 1), ''),
+                        NULLIF(u.client_mac, ''),
+                        u.client_ip
+                    ) AS device_name
+             FROM traffic_usage u
+             JOIN aps a ON u.ap_id = a.id
+             WHERE u.site_id = ?1
+             ORDER BY (u.total_rx_bytes + u.total_tx_bytes) DESC",
+        )?;
+        let rows = stmt.query_map(params![site_id], |r| {
+            Ok(TrafficUsageRow {
+                ap_id: r.get(0)?,
+                ap_name: r.get(1)?,
+                client_mac: r.get(2)?,
+                client_ip: r.get(3)?,
+                app_name: r.get(4)?,
+                rx_bytes: r.get(5)?,
+                tx_bytes: r.get(6)?,
+                updated_at: r.get(7)?,
+                device_name: r.get(8)?,
+            })
+        })?;
+        rows.collect()
+    }
+}
+
+#[derive(Debug, Clone, Deserialize)]
+pub struct TrafficUsageInput {
+    #[serde(default)]
+    pub client_mac: String,
+    #[serde(default)]
+    pub client_ip: String,
+    pub app_name: String,
+    #[serde(default)]
+    pub rx_bytes: i64,
+    #[serde(default)]
+    pub tx_bytes: i64,
+}
+
+#[derive(Debug, Clone, Serialize)]
+pub struct TrafficUsageRow {
+    pub ap_id: i64,
+    pub ap_name: String,
+    pub client_mac: String,
+    pub client_ip: String,
+    pub device_name: String,
+    pub app_name: String,
+    pub rx_bytes: i64,
+    pub tx_bytes: i64,
+    pub updated_at: i64,
 }
