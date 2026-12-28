@@ -157,26 +157,38 @@
 
   async function refreshAll() {
     if (!state.siteId) return;
-    const limit = Number($("events-limit")?.value || 100);
-    const [site, aps, clients, profiles, webFilters, accounts, devices, events] = await Promise.all([
-      api(`/api/v1/admin/sites/${state.siteId}`),
-      api(`/api/v1/admin/sites/${state.siteId}/aps`),
-      api(`/api/v1/admin/sites/${state.siteId}/clients`),
-      api(`/api/v1/admin/sites/${state.siteId}/profiles`),
-      api(`/api/v1/admin/web-filters`),
-      api(`/api/v1/admin/sites/${state.siteId}/accounts`),
-      api(`/api/v1/admin/sites/${state.siteId}/devices`),
-      api(`/api/v1/admin/sites/${state.siteId}/events?limit=${limit}`),
-    ]);
-    state.site = site;
-    state.aps = aps.aps || [];
-    state.clients = clients.clients || [];
-    state.profiles = profiles.profiles || [];
-    state.webFilters = webFilters.categories || [];
-    state.accounts = accounts.accounts || [];
-    state.devices = devices.devices || [];
-    state.events = events.events || [];
-    renderAll();
+    const refreshBtn = $("refresh-btn");
+    if (refreshBtn) {
+      refreshBtn.disabled = true;
+      refreshBtn.textContent = "Refreshing...";
+    }
+    try {
+      const limit = Number($("events-limit")?.value || 100);
+      const [site, aps, clients, profiles, webFilters, accounts, devices, events] = await Promise.all([
+        api(`/api/v1/admin/sites/${state.siteId}`),
+        api(`/api/v1/admin/sites/${state.siteId}/aps`),
+        api(`/api/v1/admin/sites/${state.siteId}/clients`),
+        api(`/api/v1/admin/sites/${state.siteId}/profiles`),
+        api(`/api/v1/admin/web-filters`),
+        api(`/api/v1/admin/sites/${state.siteId}/accounts`),
+        api(`/api/v1/admin/sites/${state.siteId}/devices`),
+        api(`/api/v1/admin/sites/${state.siteId}/events?limit=${limit}`),
+      ]);
+      state.site = site;
+      state.aps = aps.aps || [];
+      state.clients = clients.clients || [];
+      state.profiles = profiles.profiles || [];
+      state.webFilters = webFilters.categories || [];
+      state.accounts = accounts.accounts || [];
+      state.devices = devices.devices || [];
+      state.events = events.events || [];
+      renderAll();
+    } finally {
+      if (refreshBtn) {
+        refreshBtn.disabled = false;
+        refreshBtn.textContent = "Refresh";
+      }
+    }
   }
 
   function stateBadge(active, onLabel, offLabel) {
@@ -428,7 +440,7 @@
         <div class="chart-legend">
           <span class="legend-item"><span class="legend-swatch" style="background:var(--accent)"></span>Allowed Policies</span>
           <span class="legend-item"><span class="legend-swatch" style="background:var(--danger)"></span>Blocked Categories</span>
-          <span class="muted small">(No allow/block logs yet — showing configured rules)</span>
+          <span class="muted small">(No allow/block logs yet; showing configured rules)</span>
         </div>
         <div class="hbar-list">
           ${entities
