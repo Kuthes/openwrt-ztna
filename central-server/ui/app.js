@@ -843,7 +843,12 @@
     }
 
     if (desc) desc.textContent = "Total download and upload volume (MB) grouped by application.";
-    for (const u of state.usage) {
+    const appRecords = state.usage.filter((u) => u.app_name !== "Wi-Fi Total");
+    if (!appRecords.length) {
+      root.innerHTML = `<div class="dash-empty">No per-application usage recorded yet. Per-app counters populate automatically from AP conntrack/DNS and proxy traffic.</div>`;
+      return;
+    }
+    for (const u of appRecords) {
       const app = u.app_name || "Unknown";
       if (!byKey.has(app)) byKey.set(app, { label: app, rx: 0, tx: 0, devices: new Set() });
       const row = byKey.get(app);

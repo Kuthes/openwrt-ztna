@@ -306,15 +306,121 @@ while true; do
 		}
 	' /dev/null 2>/dev/null || echo "")
 
+	grep -E ' (reply|cached) ' /tmp/dnsmasq.log 2>/dev/null | tail -n 600 > /tmp/appgate-dnsmap.tmp 2>/dev/null || : > /tmp/appgate-dnsmap.tmp
+	CT_USAGE=$(awk -v dnsmap="/tmp/appgate-dnsmap.tmp" '
+		function norm_app(h,    n, p) {
+			h = tolower(h)
+			if (h ~ /(^|\.)(youtube\.com|googlevideo\.com|ytimg\.com|youtu\.be)$/) return "YouTube"
+			if (h ~ /(^|\.)(whatsapp\.net|whatsapp\.com)$/) return "WhatsApp"
+			if (h ~ /(^|\.)(instagram\.com|cdninstagram\.com)$/) return "Instagram"
+			if (h ~ /(^|\.)(facebook\.com|fbcdn\.net)$/) return "Facebook"
+			if (h ~ /(^|\.)(github\.com|githubusercontent\.com)$/) return "GitHub"
+			if (h ~ /(^|\.)(netflix\.com|nflxvideo\.net)$/) return "Netflix"
+			if (h ~ /(^|\.)(tiktok\.com|tiktokcdn\.com)$/) return "TikTok"
+			if (h ~ /(^|\.)zoom\.us$/) return "Zoom"
+			if (h ~ /(^|\.)teams\.microsoft\.com$/) return "Microsoft Teams"
+			if (h ~ /(^|\.)slack\.com$/) return "Slack"
+			if (h ~ /(^|\.)(discord\.com|discordapp\.com)$/) return "Discord"
+			if (h ~ /(^|\.)(openai\.com|chatgpt\.com)$/) return "OpenAI / ChatGPT"
+			if (h ~ /(^|\.)(steampowered\.com|steamstatic\.com)$/) return "Steam"
+			if (h ~ /(^|\.)(googleapis\.com|gstatic\.com|google\.com)$/) return "Google"
+			n = split(h, p, ".")
+			if (n >= 2) return p[n-1] "." p[n]
+			return h
+		}
+		BEGIN {
+			while ((getline line < "/tmp/dhcp.leases") > 0) {
+				n = split(line, f, " ")
+				if (n >= 4) { client_ips[f[3]] = tolower(f[2]) }
+			}
+			close("/tmp/dhcp.leases")
+			while ((getline line < "/proc/net/arp") > 0) {
+				n = split(line, f, " ")
+				if (n >= 4 && f[4] ~ /:/ && f[4] != "00:00:00:00:00:00" && !(f[1] in client_ips)) {
+					client_ips[f[1]] = tolower(f[4])
+				}
+			}
+			close("/proc/net/arp")
+			while ((getline dl < dnsmap) > 0) {
+				if (match(dl, / (reply|cached) [^ ]+ is [0-9]+\.[0-9]+\.[0-9]+\.[0-9]+/)) {
+					seg = substr(dl, RSTART+1, RLENGTH-1)
+					split(seg, df, " ")
+					if (df[2] != "" && df[4] != "") ip_dom[df[4]] = df[2]
+				}
+			}
+			close(dnsmap)
+			while ((getline pl < "/tmp/appgate-ct-prev.tsv") > 0) {
+				if (split(pl, pf, "\t") == 3) { prev_tx[pf[1]] = pf[2] + 0; prev_rx[pf[1]] = pf[3] + 0 }
+			}
+			close("/tmp/appgate-ct-prev.tsv")
+			while ((getline tl < "/tmp/appgate-ct-totals.tsv") > 0) {
+				if (split(tl, tf, "\t") == 3) { tot_tx[tf[1]] = tf[2] + 0; tot_rx[tf[1]] = tf[3] + 0 }
+			}
+			close("/tmp/appgate-ct-totals.tsv")
+
+			prev_out = ""
+			while ((getline cl < "/proc/net/nf_conntrack") > 0) {
+				# Extract first src/dst/sport/dport/bytes and second bytes
+				src = ""; dst = ""; sport = ""; dport = ""; b1 = 0; b2 = 0; bcnt = 0
+				n = split(cl, cf, " ")
+				proto = (n >= 3) ? cf[3] : ""
+				for (i = 1; i <= n; i++) {
+					if (src == "" && cf[i] ~ /^src=/) src = substr(cf[i], 5)
+					else if (dst == "" && cf[i] ~ /^dst=/) dst = substr(cf[i], 5)
+					else if (sport == "" && cf[i] ~ /^sport=/) sport = substr(cf[i], 7)
+					else if (dport == "" && cf[i] ~ /^dport=/) dport = substr(cf[i], 7)
+					else if (cf[i] ~ /^bytes=/) {
+						bcnt++
+						if (bcnt == 1) b1 = substr(cf[i], 7) + 0
+						else if (bcnt == 2) b2 = substr(cf[i], 7) + 0
+					}
+				}
+				if (!(src in client_ips)) continue
+				if (dst ~ /^(10\.|127\.|192\.168\.|172\.(1[6-9]|2[0-9]|3[01])\.|224\.|239\.|255\.)/) continue
+				if (!(dst in ip_dom)) continue
+				app = norm_app(ip_dom[dst])
+				if (app == "") continue
+				fk = proto ":" src ":" sport ":" dst ":" dport
+				d_tx = (fk in prev_tx && b1 >= prev_tx[fk]) ? (b1 - prev_tx[fk]) : b1
+				d_rx = (fk in prev_rx && b2 >= prev_rx[fk]) ? (b2 - prev_rx[fk]) : b2
+				ak = src "|" app
+				tot_tx[ak] += d_tx
+				tot_rx[ak] += d_rx
+				cur_tx[fk] = b1; cur_rx[fk] = b2
+			}
+			close("/proc/net/nf_conntrack")
+
+			for (fk in cur_tx) {
+				print fk "\t" cur_tx[fk] "\t" cur_rx[fk] > "/tmp/appgate-ct-prev.tsv"
+			}
+			close("/tmp/appgate-ct-prev.tsv")
+
+			out = ""
+			for (ak in tot_tx) {
+				print ak "\t" tot_tx[ak] "\t" tot_rx[ak] > "/tmp/appgate-ct-totals.tsv"
+				if (tot_rx[ak] > 0 || tot_tx[ak] > 0) {
+					split(ak, ap, "|")
+					cip = ap[1]; aname = ap[2]; cmac = client_ips[cip]
+					entry = "{\"client_mac\":\"" cmac "\",\"client_ip\":\"" cip "\",\"app_name\":\"" aname "\",\"rx_bytes\":" tot_rx[ak] ",\"tx_bytes\":" tot_tx[ak] "}"
+					out = (out == "") ? entry : out "," entry
+				}
+			}
+			close("/tmp/appgate-ct-totals.tsv")
+			print out
+		}
+	' /dev/null 2>/dev/null || echo "")
+
 	PROXY_USAGE=$(curl -sS -m 3 http://127.0.0.1:8080/api/v1/usage 2>/dev/null | sed -n 's/.*"usage":\[\(.*\)\].*/\1/p' || echo "")
 	COMBINED_USAGE="$WIFI_USAGE"
-	if [ -n "$PROXY_USAGE" ]; then
-		if [ -n "$COMBINED_USAGE" ]; then
-			COMBINED_USAGE="$COMBINED_USAGE,$PROXY_USAGE"
-		else
-			COMBINED_USAGE="$PROXY_USAGE"
+	for extra in "$CT_USAGE" "$PROXY_USAGE"; do
+		if [ -n "$extra" ]; then
+			if [ -n "$COMBINED_USAGE" ]; then
+				COMBINED_USAGE="$COMBINED_USAGE,$extra"
+			else
+				COMBINED_USAGE="$extra"
+			fi
 		fi
-	fi
+	done
 	if [ -n "$COMBINED_USAGE" ]; then
 		curl -sS -m 5 -X POST \
 			-H "Authorization: Bearer $AP_TOKEN" \
