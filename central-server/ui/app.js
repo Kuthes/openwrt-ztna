@@ -1646,7 +1646,7 @@
       b.classList.toggle("active", match);
       if (match) {
         b.setAttribute("aria-current", "page");
-        $("page-title").textContent = b.querySelector("span")?.textContent || b.textContent;
+        $("page-title").textContent = b.querySelector(".nav-label")?.textContent || b.textContent;
       } else {
         b.removeAttribute("aria-current");
       }
@@ -1656,6 +1656,61 @@
     $(`tab-${tab}`)?.classList.remove("hidden");
     setDrawerOpen(false);
   }
+
+  function openCommandPalette() {
+    const items = [
+      { label: "Dashboard", hint: "Monitor", run: () => goToTab("overview") },
+      { label: "Access Points", hint: "Monitor", run: () => goToTab("aps") },
+      { label: "Clients", hint: "Monitor", run: () => goToTab("clients") },
+      { label: "Events", hint: "Monitor", run: () => goToTab("events") },
+      { label: "Devices", hint: "Access Control", run: () => goToTab("devices") },
+      { label: "Users", hint: "Access Control", run: () => goToTab("accounts") },
+      { label: "Policies", hint: "Access Control", run: () => goToTab("profiles") },
+      { label: "Categories", hint: "Access Control", run: () => goToTab("categories") },
+      { label: "Settings", hint: "System", run: () => goToTab("settings") },
+      { label: "Enroll AP", hint: "Action", run: () => { goToTab("aps"); openEnrollApModal(); } },
+      { label: "Export Data Usage (CSV)", hint: "Action", run: () => exportUsage("csv") },
+      { label: "Export Activity Logs (CSV)", hint: "Action", run: () => exportEvents("csv") },
+      { label: "Toggle Dark / Light Theme", hint: "Preference", run: () => $("theme-btn")?.click() },
+      { label: "Refresh All Telemetry", hint: "Action", run: () => $("refresh-btn")?.click() },
+    ];
+    openModal(
+      "Quick Jump",
+      `<label class="field">
+        <span>Filter pages or actions</span>
+        <input id="cmd-filter-input" type="search" placeholder="Type a page or action..." />
+      </label>
+      <div id="cmd-results" class="cmd-list"></div>`,
+      (root) => {
+        const input = root.querySelector("#cmd-filter-input");
+        const listEl = root.querySelector("#cmd-results");
+        const renderList = () => {
+          const q = (input.value || "").trim().toLowerCase();
+          const matched = items.filter((it) => !q || it.label.toLowerCase().includes(q) || it.hint.toLowerCase().includes(q));
+          listEl.innerHTML = matched.length
+            ? matched.map((it, idx) => `<button class="cmd-item" type="button" data-cmd-idx="${idx}"><span>${esc(it.label)}</span><span class="cmd-item-hint">${esc(it.hint)}</span></button>`).join("")
+            : `<div class="dash-empty">No matching pages or actions.</div>`;
+          listEl.querySelectorAll(".cmd-item").forEach((btn) => {
+            btn.onclick = () => {
+              const chosen = matched[Number(btn.dataset.cmdIdx)];
+              closeModal();
+              chosen?.run();
+            };
+          });
+        };
+        input.oninput = renderList;
+        renderList();
+      }
+    );
+  }
+
+  $("cmd-palette-btn")?.addEventListener("click", openCommandPalette);
+  document.addEventListener("keydown", (e) => {
+    if ((e.ctrlKey || e.metaKey) && e.key.toLowerCase() === "k") {
+      e.preventDefault();
+      if (state.user) openCommandPalette();
+    }
+  });
 
   document.querySelectorAll(".nav-item").forEach((btn) => {
     btn.onclick = () => goToTab(btn.dataset.tab);
