@@ -474,7 +474,7 @@ input, select, textarea {
 /* ---------- Metric Strip (hairline divided, flat) ---------- */
 .metric-strip {
   display: grid;
-  grid-template-columns: repeat(4, minmax(0, 1fr));
+  grid-template-columns: repeat(3, minmax(0, 1fr));
   background: var(--surface);
   border: 1px solid var(--border);
   border-radius: var(--r-surface);
@@ -911,6 +911,12 @@ tbody tr:last-child td {
   background: var(--danger-soft);
   border: 1px solid var(--danger-border);
   color: var(--danger);
+}
+
+.alert-warn {
+  background: var(--warn-soft);
+  border: 1px solid var(--warn-border);
+  color: var(--warn);
 }
 
 /* ---------- Modal (elevated surface) ---------- */

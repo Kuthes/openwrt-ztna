@@ -96,12 +96,12 @@
           <h1 id="page-title">Dashboard</h1>
         </div>
         <div class="topbar-actions">
-          <span id="version-badge" class="version-chip">cfg v-</span>
           <button id="refresh-btn" class="btn btn-ghost btn-sm" type="button">Refresh</button>
         </div>
       </header>
 
       <div class="content-area">
+        <div id="sync-alert-banner" class="alert alert-warn hidden" role="status"></div>
         <!-- Dashboard (Overview) Tab -->
         <section id="tab-overview" class="tab-panel active">
           <div class="metric-strip">
@@ -119,11 +119,6 @@
               <div class="metric-label">Allow vs Block Activity</div>
               <div id="kpi-traffic" class="metric-value">0 / 0</div>
               <div id="kpi-traffic-sub" class="metric-sub">From recent activity window</div>
-            </div>
-            <div class="metric-cell">
-              <div class="metric-label">Policies &amp; Config</div>
-              <div id="kpi-version" class="metric-value">v1</div>
-              <div id="kpi-rules-sub" class="metric-sub">0 devices, 0 users, 0 blocks</div>
             </div>
           </div>
 

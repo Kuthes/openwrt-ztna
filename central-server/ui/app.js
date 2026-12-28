@@ -198,13 +198,13 @@
   }
 
   function syncBarHtml(applied, target) {
-    const synced = target > 0 && applied >= target;
-    const pct = target > 0 ? Math.min(100, Math.round((applied / target) * 100)) : 0;
-    return `<div class="sync-cell">
-      <div class="sync-bar"><div class="sync-fill ${synced ? "" : "lag"}" style="width:${pct}%"></div></div>
-      <span>v${applied}/v${target}</span>
-    </div>`;
+    const synced = target <= 0 || applied >= target;
+    return synced
+      ? `<span class="badge badge-ok">Synced</span>`
+      : `<span class="badge badge-warn">Out of Sync</span>`;
   }
+
+  let lastSyncAlertKey = "";
 
   function renderAll() {
     const onlineAps = state.aps.filter((a) => a.online).length;
@@ -214,10 +214,8 @@
     const band24 = connected.filter((c) => String(c.band || "").includes("2.4")).length;
     const allowEv = state.events.filter((e) => e.kind === "allow").length;
     const blockEv = state.events.filter((e) => e.kind === "block" || e.kind === "drop").length;
-    const blockedWf = state.webFilters.filter((w) => w.action === "block").length;
     const curVer = state.site?.config_version ?? 1;
 
-    $("version-badge").textContent = `cfg v${curVer}`;
     $("kpi-aps").textContent = `${onlineAps} / ${state.aps.length}`;
     $("kpi-clients").textContent = `${connectedClients}`;
     $("kpi-clients-sub").textContent = connectedClients
@@ -225,8 +223,26 @@
       : "Live wireless stations";
     $("kpi-traffic").textContent = `${allowEv} / ${blockEv}`;
     $("kpi-traffic-sub").textContent = `${state.events.length} total logs in window`;
-    $("kpi-version").textContent = `v${curVer}`;
-    $("kpi-rules-sub").textContent = `${state.devices.length} devices, ${state.accounts.length} users, ${blockedWf} blocks`;
+
+    const outOfSync = state.aps.filter((a) => curVer > 0 && (a.applied_version || 0) < curVer);
+    const alertBanner = $("sync-alert-banner");
+    if (alertBanner) {
+      if (outOfSync.length) {
+        const names = outOfSync.map((a) => a.name).join(", ");
+        const msg = `Configuration out of sync on ${outOfSync.length} AP${outOfSync.length === 1 ? "" : "s"} (${names}). Waiting for AP sync poll.`;
+        alertBanner.textContent = msg;
+        alertBanner.classList.remove("hidden");
+        const key = `${curVer}:${names}`;
+        if (lastSyncAlertKey !== key) {
+          lastSyncAlertKey = key;
+          toast(msg, "error");
+        }
+      } else {
+        alertBanner.classList.add("hidden");
+        alertBanner.textContent = "";
+        lastSyncAlertKey = "";
+      }
+    }
 
     $("nav-cnt-aps").textContent = state.aps.length;
     $("nav-cnt-clients").textContent = connectedClients;
@@ -317,7 +333,7 @@
               return `<div class="hbar-row" title="${esc(r.ap.name)}: ${r.clients} clients, ${r.grants} active grants">
                 <div class="hbar-meta">
                   <span class="hbar-label"><span class="badge ${dotCls}" style="padding:1px 5px"><span class="state-dot"></span></span><span class="hbar-label-text">${esc(r.ap.name)}</span></span>
-                  <span class="hbar-nums">${r.clients} clients · ${r.grants} grants · v${r.ap.applied_version}</span>
+                  <span class="hbar-nums">${r.clients} clients · ${r.grants} grants</span>
                 </div>
                 <div class="hbar-track">
                   <div class="hbar-fill-allow" style="width:${cPct}%"></div>
