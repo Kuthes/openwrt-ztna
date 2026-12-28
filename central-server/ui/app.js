@@ -20,6 +20,24 @@
 
   const $ = (id) => document.getElementById(id);
 
+  // Rust/UI-style lightweight hooks for vanilla JS
+  function useDebounce(fn, delayMs = 150) {
+    let timer = null;
+    return (...args) => {
+      clearTimeout(timer);
+      timer = setTimeout(() => fn(...args), delayMs);
+    };
+  }
+
+  async function useClipboard(text, successMsg) {
+    try {
+      await navigator.clipboard.writeText(text);
+      toast(successMsg || "Copied to clipboard");
+    } catch {
+      toast("Copy failed. Select and copy manually.", "error");
+    }
+  }
+
   function esc(str) {
     return String(str ?? "")
       .replace(/&/g, "&amp;")
@@ -548,6 +566,32 @@
     }
     const maxB = Math.max(1, ...buckets.map((b) => b.allow + b.block + b.other));
 
+    const minLabel = minTs ? new Date(minTs * 1000).toLocaleTimeString([], { hour: "2-digit", minute: "2-digit" }) : "";
+    const maxLabel = maxTs ? new Date(maxTs * 1000).toLocaleTimeString([], { hour: "2-digit", minute: "2-digit" }) : "";
+
+    const svgW = 360;
+    const svgH = 92;
+    const padY = 8;
+    const plotH = svgH - padY * 2;
+    const stepX = svgW / 11;
+    const ptAllow = buckets.map((b, i) => [Number((i * stepX).toFixed(1)), Number((padY + plotH - (b.allow / maxB) * plotH).toFixed(1))]);
+    const ptBlock = buckets.map((b, i) => [Number((i * stepX).toFixed(1)), Number((padY + plotH - (b.block / maxB) * plotH).toFixed(1))]);
+
+    const smoothPath = (pts) => {
+      if (!pts.length) return "";
+      let d = `M ${pts[0][0]} ${pts[0][1]}`;
+      for (let i = 1; i < pts.length; i++) {
+        const [x0, y0] = pts[i - 1];
+        const [x1, y1] = pts[i];
+        const cx = Number(((x0 + x1) / 2).toFixed(1));
+        d += ` C ${cx} ${y0}, ${cx} ${y1}, ${x1} ${y1}`;
+      }
+      return d;
+    };
+    const areaPath = (pts) => `${smoothPath(pts)} L ${svgW} ${svgH} L 0 ${svgH} Z`;
+    const allowLine = smoothPath(ptAllow);
+    const blockLine = smoothPath(ptBlock);
+
     root.innerHTML = `
       <div class="posture-layout">
         <div class="donut-wrap" aria-label="Event breakdown donut chart">
@@ -584,22 +628,33 @@
       </div>
       <div class="timeline-section">
         <div class="timeline-head">
-          <span>Activity Timeline (oldest to newest)</span>
+          <span>Activity Area Chart (Allow vs Block)</span>
           <span class="num">${maxB} peak / bucket</span>
         </div>
-        <div class="timeline-bars">
-          ${buckets
-            .map((b) => {
-              const aH = Math.round((b.allow / maxB) * 100);
-              const blkH = Math.round((b.block / maxB) * 100);
-              const oH = Math.round((b.other / maxB) * 100);
-              return `<div class="tbar-col" title="${b.allow} allow, ${b.block} block, ${b.other} sync">
-                ${oH ? `<div class="tbar-sync" style="height:${oH}%"></div>` : ""}
-                ${blkH ? `<div class="tbar-block" style="height:${blkH}%"></div>` : ""}
-                ${aH ? `<div class="tbar-allow" style="height:${aH}%"></div>` : ""}
-              </div>`;
-            })
-            .join("")}
+        <div class="area-chart-wrap">
+          <svg class="area-svg" viewBox="0 0 ${svgW} ${svgH}" preserveAspectRatio="none" aria-label="Allow vs block area chart">
+            <defs>
+              <linearGradient id="grad-allow" x1="0" y1="0" x2="0" y2="1">
+                <stop offset="0%" stop-color="var(--ok)" stop-opacity="0.32" />
+                <stop offset="100%" stop-color="var(--ok)" stop-opacity="0.02" />
+              </linearGradient>
+              <linearGradient id="grad-block" x1="0" y1="0" x2="0" y2="1">
+                <stop offset="0%" stop-color="var(--danger)" stop-opacity="0.32" />
+                <stop offset="100%" stop-color="var(--danger)" stop-opacity="0.02" />
+              </linearGradient>
+            </defs>
+            <line class="area-grid-line" x1="0" y1="24" x2="${svgW}" y2="24" />
+            <line class="area-grid-line" x1="0" y1="54" x2="${svgW}" y2="54" />
+            <line class="area-grid-line" x1="0" y1="84" x2="${svgW}" y2="84" />
+            <path d="${areaPath(ptBlock)}" fill="url(#grad-block)" />
+            <path d="${blockLine}" fill="none" stroke="var(--danger)" stroke-width="2" />
+            <path d="${areaPath(ptAllow)}" fill="url(#grad-allow)" />
+            <path d="${allowLine}" fill="none" stroke="var(--ok)" stroke-width="2" />
+          </svg>
+          <div class="area-axis-row">
+            <span>${esc(minLabel)}</span>
+            <span>${esc(maxLabel)}</span>
+          </div>
         </div>
       </div>`;
   }
@@ -1595,10 +1650,10 @@
     }
   });
 
-  $("clients-search").oninput = renderClients;
-  $("profiles-search").oninput = renderProfiles;
-  $("wf-search").oninput = renderCategories;
-  $("events-search").oninput = renderEvents;
+  $("clients-search").oninput = useDebounce(renderClients, 120);
+  $("profiles-search").oninput = useDebounce(renderProfiles, 120);
+  $("wf-search").oninput = useDebounce(renderCategories, 120);
+  $("events-search").oninput = useDebounce(renderEvents, 120);
   $("events-kind").onchange = renderEvents;
   $("events-export-csv").onclick = () => exportEvents("csv");
   $("events-export-json").onclick = () => exportEvents("json");
