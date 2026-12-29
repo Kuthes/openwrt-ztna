@@ -1,23 +1,33 @@
-# OpenWrt AppGate (Zero-Trust Wi-Fi & Per-App Access Controller)
+# AppGate – Open-Source Zero Trust Network Access for OpenWrt
 
 [![Release](https://img.shields.io/github/v/release/Kuthes/openwrt-ztna)](https://github.com/Kuthes/openwrt-ztna/releases)
 [![Build and Release](https://github.com/Kuthes/openwrt-ztna/actions/workflows/release.yml/badge.svg)](https://github.com/Kuthes/openwrt-ztna/actions/workflows/release.yml)
 [![License](https://img.shields.io/badge/License-Apache_2.0-blue.svg)](LICENSE)
 [![OpenWrt](https://img.shields.io/badge/OpenWrt-23.05%2B%20(fw4%2Fnftables)-00B5E2.svg)](OPENWRT_AP_REQUIREMENTS.md)
 
-**Turn any OpenWrt 23.05+ access point into a default-deny Zero-Trust Wi-Fi firewall with a single-binary Rust control plane.**
+**Turn any supported OpenWrt access point into a default-deny Zero Trust application access gateway.**
+
+AppGate is an open-source network security platform that combines OpenWrt, nftables, application-aware access policies, browser extensions, and centralized management.
+
+Unlike traditional VPN-based remote access, AppGate controls which applications and network destinations each connected device can access.
+
+### Key Features
+
+- 🔐 Default-deny network access enforcement using nftables.
+- 🌐 Application-level access control for Wi-Fi clients.
+- 🛡️ SOCKS5 and authenticated HTTP CONNECT proxies.
+- 🖥️ Windows and Linux single-application enforcement agents.
+- 🌍 Firefox, Chrome, Edge and Brave browser support.
+- 📡 Centralized management for multiple OpenWrt access points.
+- 🚀 Zero-touch AP onboarding and policy synchronization.
+- 📊 Client monitoring, activity logs and policy management.
+- ⚙️ ARM64, ARMv7, MIPS and AMD64 support.
+
+**Built for OpenWrt. Designed for Zero Trust. Open source by default.**
 
 ---
 
-### 1. What problem does it solve?
-Standard Wi-Fi routers give every app on a connected laptop or phone unrestricted internet access the moment it joins the SSID. Enterprise NAC appliances solve this, but cost thousands and require cloud subscriptions. **AppGate** drops all unauthorized outbound traffic at the AP (`table inet appgate` in `nftables`) and permits only approved browsers, single applications, or per-device policies.
-
-### 2. Why is it different?
-- **Tiny, zero-cloud footprint:** Static Go AP daemon (`appgated`, ~19 MB RAM) + single-binary Rust Central Server (`appgate-central`, ~8 MB RAM) with an embedded Web UI and zero external CDN or cloud dependencies.
-- **Works with or without client software:** Enforce policies on phones and laptops transparently via **Device Rules** (`nftables` MAC/IP + DNS learning), **Browser Extensions** (Firefox MV2, Chrome/Edge/Brave MV3), or **Single-App Host Agents** (Windows/Linux).
-- **Zero-Touch Multi-AP & Per-Device Visibility:** Auto-onboard APs in 15 seconds using a site `ENROLL_KEY`, monitor AP-wise and user-wise traffic graphs, and click any device to inspect **MB data consumption**, protocols, and blocked destinations.
-
-### 3. How can I test it in 60 seconds?
+### Test It in 60 Seconds
 
 1. **Run a safe pre-flight check on your OpenWrt 23.05+ AP (no changes made):**
    ```sh
