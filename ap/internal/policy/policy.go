@@ -441,7 +441,7 @@ func (e *Engine) StartDNSMasqTailer(ctx context.Context, path string) {
 		if st, err := os.Stat(path); err == nil {
 			offset = st.Size()
 		}
-		ticker := time.NewTicker(1 * time.Second)
+		ticker := time.NewTicker(100 * time.Millisecond)
 		defer ticker.Stop()
 
 		for {
