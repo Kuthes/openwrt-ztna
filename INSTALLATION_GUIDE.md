@@ -1,11 +1,31 @@
 # AppGate Installation & Setup Guide
 
 Follow this guide to set up AppGate in three ways:
-- **Option A:** Single AP standalone setup (fastest for testing)
+- **1-Step Guided Installer (Recommended):** Automatic architecture detection, dependency checks, SHA-256 verification, config validation, and automatic rollback on failure
+- **Option A:** Single AP standalone setup (manual)
 - **Option B:** Central Server + Multiple APs with Zero-Touch Onboarding (recommended for pilot and customer sites)
 - **Option C:** Permanent OpenWrt Firmware Image (survives factory/reboot on small flash APs)
 
 Before starting, verify your AP meets [OPENWRT_AP_REQUIREMENTS.md](OPENWRT_AP_REQUIREMENTS.md).
+
+---
+
+## 1-Step Guided AP Installer (Recommended)
+
+Run a single command on your OpenWrt 23.05+ AP (`ssh root@<AP_IP>`) to detect CPU architecture (`arm64` / `armv7` / `mipsle` / `amd64`), check dependencies (`nft`, `curl`, `iw`, `sha256sum`) and free flash/RAM, verify SHA-256 checksums, validate config, and roll back automatically if anything fails:
+
+**Pre-flight check only (no changes):**
+```sh
+curl -fsSL https://raw.githubusercontent.com/Kuthes/openwrt-ztna/main/ap/scripts/quick-install.sh | sh -s -- --check-only
+```
+
+**Zero-Touch Multi-AP install (connects to Central Server over HTTPS):**
+```sh
+curl -fsSL https://raw.githubusercontent.com/Kuthes/openwrt-ztna/main/ap/scripts/quick-install.sh | sh -s -- \
+  --central-url https://<SERVER_IP>:8443 \
+  --enroll-key <SITE_ENROLL_KEY>
+```
+*(Add `--tls-ca-cert /etc/appgate-ca.crt` for a private CA, or `--allow-insecure-http` for local lab testing over plain `http://`.)*
 
 ---
 
