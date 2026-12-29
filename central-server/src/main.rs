@@ -26,6 +26,8 @@ pub fn build_router(state: AppState) -> Router {
         .route("/", get(static_ui::index_html))
         .route("/style.css", get(static_ui::style_css))
         .route("/app.js", get(static_ui::app_js))
+        .route("/vendor/echarts.min.js", get(static_ui::echarts_js))
+        .route("/vendor/cytoscape.min.js", get(static_ui::cytoscape_js))
         // Public health
         .route(
             "/health",

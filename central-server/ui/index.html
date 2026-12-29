@@ -141,21 +141,36 @@
         <div id="sync-alert-banner" class="alert alert-warn hidden" role="status"></div>
         <!-- Dashboard (Overview) Tab -->
         <section id="tab-overview" class="tab-panel active">
-          <div class="metric-strip">
+          <div class="metric-strip noc-kpi-strip">
             <div class="metric-cell">
-              <div class="metric-label">Access Points Online</div>
+              <div class="metric-label">APs Online</div>
               <div id="kpi-aps" class="metric-value">0 / 0</div>
-              <div class="metric-sub">Heartbeat timeout 120s</div>
+              <div class="metric-sub">Heartbeat 120s</div>
             </div>
             <div class="metric-cell">
-              <div class="metric-label">Connected Clients</div>
+              <div class="metric-label">Wireless Clients</div>
               <div id="kpi-clients" class="metric-value">0</div>
-              <div id="kpi-clients-sub" class="metric-sub">Live wireless stations</div>
+              <div id="kpi-clients-sub" class="metric-sub">Live stations</div>
             </div>
             <div class="metric-cell">
-              <div class="metric-label">Allow vs Block Activity</div>
-              <div id="kpi-traffic" class="metric-value">0 / 0</div>
-              <div id="kpi-traffic-sub" class="metric-sub">From recent activity window</div>
+              <div class="metric-label">Policy Coverage</div>
+              <div id="kpi-coverage" class="metric-value">0%</div>
+              <div id="kpi-coverage-sub" class="metric-sub">0 / 0 covered</div>
+            </div>
+            <div class="metric-cell">
+              <div class="metric-label">Allowed Traffic</div>
+              <div id="kpi-allow" class="metric-value">0</div>
+              <div id="kpi-allow-sub" class="metric-sub">0.00 MB total</div>
+            </div>
+            <div class="metric-cell">
+              <div class="metric-label">Blocked Traffic</div>
+              <div id="kpi-block" class="metric-value">0</div>
+              <div id="kpi-block-sub" class="metric-sub">0% drop rate</div>
+            </div>
+            <div class="metric-cell">
+              <div class="metric-label">Config Sync</div>
+              <div id="kpi-sync" class="metric-value">Synced</div>
+              <div id="kpi-sync-sub" class="metric-sub">All APs up to date</div>
             </div>
           </div>
 
@@ -172,33 +187,60 @@
             </div>
           </div>
 
+          <div class="card">
+            <div class="card-header">
+              <div class="card-header-titles">
+                <h2>Interactive Network Topology</h2>
+                <p class="card-desc">Central Server -&gt; OpenWrt APs -&gt; Connected Clients. Click any node to inspect status and policy links.</p>
+              </div>
+              <div class="toolbar">
+                <span class="legend-item small muted"><span class="legend-swatch" style="background:var(--accent)"></span>Central / Covered</span>
+                <span class="legend-item small muted"><span class="legend-swatch" style="background:var(--ok)"></span>AP Online</span>
+                <span class="legend-item small muted"><span class="legend-swatch" style="background:var(--warn)"></span>Uncovered</span>
+                <span class="legend-item small muted"><span class="legend-swatch" style="background:var(--danger)"></span>Offline</span>
+                <button id="topo-fit-btn" class="btn btn-ghost btn-sm" type="button">Fit View</button>
+              </div>
+            </div>
+            <div class="card-body">
+              <div id="topology-layout" class="topology-layout">
+                <div id="cy-topology" class="cy-canvas" aria-label="Interactive network topology graph"></div>
+                <aside id="topology-inspector" class="node-inspector hidden" aria-label="Selected node details"></aside>
+              </div>
+            </div>
+          </div>
+
           <div class="dash-charts-grid">
             <div class="card">
               <div class="card-header">
                 <div class="card-header-titles">
-                  <h2>AP-Wise Activity</h2>
-                  <p id="ap-chart-desc" class="card-desc">Connected clients and active grants per access point.</p>
+                  <h2>Network Traffic Analytics</h2>
+                  <p class="card-desc">Time-series allowed vs blocked activity (Apache ECharts).</p>
                 </div>
-                <div class="seg-group" role="group" aria-label="AP chart view">
-                  <button class="seg-btn active" type="button" data-ap-view="fleet">Clients &amp; Grants</button>
-                  <button class="seg-btn" type="button" data-ap-view="events">Allow vs Block</button>
+                <div class="seg-group" role="group" aria-label="Time window filter">
+                  <button class="seg-btn active" type="button" data-time-win="all">All</button>
+                  <button class="seg-btn" type="button" data-time-win="24h">24h</button>
+                  <button class="seg-btn" type="button" data-time-win="1h">1h</button>
                 </div>
               </div>
-              <div id="ap-chart-body" class="card-body"></div>
+              <div class="card-body">
+                <div id="ec-traffic-area" class="echarts-box"></div>
+              </div>
             </div>
 
             <div class="card">
               <div class="card-header">
                 <div class="card-header-titles">
-                  <h2>User-Wise Activity</h2>
-                  <p id="user-chart-desc" class="card-desc">Allowed vs blocked traffic per user and device.</p>
+                  <h2>AP &amp; Client Activity</h2>
+                  <p id="entity-chart-desc" class="card-desc">Allowed vs blocked events per access point.</p>
                 </div>
-                <div class="seg-group" role="group" aria-label="User chart view">
-                  <button class="seg-btn active" type="button" data-user-view="users">By User / Device</button>
-                  <button class="seg-btn" type="button" data-user-view="ssid">By SSID &amp; Band</button>
+                <div class="seg-group" role="group" aria-label="Entity chart view">
+                  <button class="seg-btn active" type="button" data-entity-view="ap">AP-Wise</button>
+                  <button class="seg-btn" type="button" data-entity-view="client">Client-Wise</button>
                 </div>
               </div>
-              <div id="user-chart-body" class="card-body"></div>
+              <div class="card-body">
+                <div id="ec-entity-bar" class="echarts-box"></div>
+              </div>
             </div>
           </div>
 
@@ -206,23 +248,31 @@
             <div class="card">
               <div class="card-header">
                 <div class="card-header-titles">
-                  <h2>Traffic Posture &amp; Timeline</h2>
-                  <p class="card-desc">Allow, block, and sync distribution across recent AP logs.</p>
+                  <h2>Security Posture</h2>
+                  <p class="card-desc">Default-deny enforcement share, coverage, and alert severity.</p>
                 </div>
-                <button id="dash-view-events" class="btn btn-ghost btn-sm" type="button">Open Logs</button>
+                <button id="dash-view-security" class="btn btn-ghost btn-sm" type="button">Security Tab</button>
               </div>
-              <div id="traffic-posture-body" class="card-body"></div>
+              <div class="card-body">
+                <div id="ec-sec-donut" class="echarts-box-sm"></div>
+                <div id="sec-posture-summary" class="chart-legend" style="margin-top:8px;margin-bottom:0"></div>
+              </div>
             </div>
 
             <div class="card">
               <div class="card-header">
                 <div class="card-header-titles">
-                  <h2>Top Destinations &amp; Blocklists</h2>
-                  <p class="card-desc">Most frequent domains in activity logs and active global filters.</p>
+                  <h2>Application &amp; Protocol Analytics</h2>
+                  <p id="app-chart-desc" class="card-desc">Top applications by data volume (MB) and protocol distribution.</p>
                 </div>
-                <button id="dash-view-categories" class="btn btn-ghost btn-sm" type="button">Categories</button>
+                <div class="seg-group" role="group" aria-label="Application analytics view">
+                  <button class="seg-btn active" type="button" data-app-view="apps">Top Apps (MB)</button>
+                  <button class="seg-btn" type="button" data-app-view="proto">Protocols</button>
+                </div>
               </div>
-              <div id="top-dest-body" class="card-body"></div>
+              <div class="card-body">
+                <div id="ec-app-bar" class="echarts-box-sm"></div>
+              </div>
             </div>
           </div>
 
@@ -269,7 +319,7 @@
 
             <div class="card">
               <div class="card-header">
-                <h2>Recent Events</h2>
+                <h2>Event Timeline</h2>
                 <button id="dash-view-recent-events" class="btn btn-ghost btn-sm" type="button">View All</button>
               </div>
               <div class="table-wrap">
@@ -278,8 +328,9 @@
                     <tr>
                       <th>Time</th>
                       <th>AP</th>
-                      <th>Level</th>
-                      <th>Message</th>
+                      <th>Client</th>
+                      <th>Action</th>
+                      <th>Protocol / Destination</th>
                     </tr>
                   </thead>
                   <tbody id="overview-events-body"></tbody>
@@ -771,6 +822,8 @@
     </div>
   </div>
 
-  <script src="/app.js"></script>
+  <script defer src="/vendor/echarts.min.js"></script>
+  <script defer src="/vendor/cytoscape.min.js"></script>
+  <script defer src="/app.js"></script>
 </body>
 </html>

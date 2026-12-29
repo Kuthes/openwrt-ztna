@@ -17,8 +17,17 @@
     dashUserView: "users",
     dashUsageView: "device",
     secBlkView: "rules",
+    timeWin: "all",
+    entityView: "ap",
+    appView: "apps",
     expandedDeviceKey: null,
   };
+
+  let ecTraffic = null;
+  let ecEntity = null;
+  let ecSecDonut = null;
+  let ecAppBar = null;
+  let cyTopo = null;
 
   const $ = (id) => document.getElementById(id);
 
@@ -60,15 +69,19 @@
       .filter(Boolean);
   }
 
-  // Theme (Light default + Dark toggle, persisted)
+  // Theme (NOC/SOC Dark default + Light toggle, persisted)
   function applyTheme(theme) {
-    const next = theme === "dark" ? "dark" : "light";
+    const next = theme === "light" ? "light" : "dark";
     document.documentElement.setAttribute("data-theme", next);
     localStorage.setItem("appgate-theme", next);
     const btn = $("theme-btn");
     if (btn) btn.textContent = next === "dark" ? "Light" : "Dark";
+    if (state.site) {
+      renderNocCharts();
+      renderTopology();
+    }
   }
-  applyTheme(localStorage.getItem("appgate-theme") || "light");
+  applyTheme(localStorage.getItem("appgate-theme") || "dark");
 
   // Mobile sidebar drawer
   function setDrawerOpen(open) {
@@ -234,17 +247,44 @@
     const band24 = connected.filter((c) => String(c.band || "").includes("2.4")).length;
     const allowEv = state.events.filter((e) => e.kind === "allow").length;
     const blockEv = state.events.filter((e) => e.kind === "block" || e.kind === "drop").length;
+    const totalTrafficEv = allowEv + blockEv;
+    const dropPct = totalTrafficEv ? Math.round((blockEv / totalTrafficEv) * 100) : 0;
     const curVer = state.site?.config_version ?? 1;
+
+    const ruleClients = new Set(state.devices.filter((d) => d.enabled).map((d) => String(d.client || "").toLowerCase()));
+    const coveredCount = connected.filter((c) =>
+      ruleClients.has(String(c.mac || "").toLowerCase()) || ruleClients.has(String(c.ip || "").toLowerCase())
+    ).length;
+    const covPct = connectedClients ? Math.round((coveredCount / connectedClients) * 100) : 0;
+
+    let totalMb = 0;
+    const seenMacs = new Set();
+    for (const u of state.usage) {
+      if (u.app_name === "Wi-Fi Total") {
+        totalMb += toMb(Number(u.rx_bytes || 0) + Number(u.tx_bytes || 0));
+        if (u.client_mac) seenMacs.add(u.client_mac);
+      }
+    }
+    if (totalMb === 0) {
+      for (const u of state.usage) totalMb += toMb(Number(u.rx_bytes || 0) + Number(u.tx_bytes || 0));
+    }
+
+    const outOfSync = state.aps.filter((a) => curVer > 0 && (a.applied_version || 0) < curVer);
 
     $("kpi-aps").textContent = `${onlineAps} / ${state.aps.length}`;
     $("kpi-clients").textContent = `${connectedClients}`;
     $("kpi-clients-sub").textContent = connectedClients
       ? `${band5} on 5 GHz, ${band24} on 2.4 GHz`
-      : "Live wireless stations";
-    $("kpi-traffic").textContent = `${allowEv} / ${blockEv}`;
-    $("kpi-traffic-sub").textContent = `${state.events.length} total logs in window`;
+      : "Live stations";
+    $("kpi-coverage").textContent = `${covPct}%`;
+    $("kpi-coverage-sub").textContent = `${coveredCount} / ${connectedClients} covered`;
+    $("kpi-allow").textContent = `${allowEv}`;
+    $("kpi-allow-sub").textContent = `${totalMb.toFixed(2)} MB observed`;
+    $("kpi-block").textContent = `${blockEv}`;
+    $("kpi-block-sub").textContent = `${dropPct}% drop rate`;
+    $("kpi-sync").textContent = outOfSync.length ? `${outOfSync.length} Pending` : "Synced";
+    $("kpi-sync-sub").textContent = outOfSync.length ? `${outOfSync.map((a) => a.name).join(", ")}` : "All APs up to date";
 
-    const outOfSync = state.aps.filter((a) => curVer > 0 && (a.applied_version || 0) < curVer);
     const alertBanner = $("sync-alert-banner");
     if (alertBanner) {
       if (outOfSync.length) {
@@ -1377,6 +1417,361 @@
     }
   }
 
+  function cssVar(name) {
+    return getComputedStyle(document.documentElement).getPropertyValue(name).trim();
+  }
+
+  function ensureChart(elId, existing) {
+    const el = $(elId);
+    if (!el || typeof echarts === "undefined") return null;
+    if (existing && !existing.isDisposed()) return existing;
+    return echarts.init(el);
+  }
+
+  function getTimeFilteredEvents() {
+    if (state.timeWin === "all") return state.events;
+    const cutoffSec = state.timeWin === "1h" ? 3600 : 86400;
+    const maxTs = state.events.reduce((m, e) => Math.max(m, e.ts || 0), 0);
+    if (!maxTs) return state.events;
+    return state.events.filter((e) => (e.ts || 0) >= maxTs - cutoffSec);
+  }
+
+  function renderNocCharts() {
+    if (typeof echarts === "undefined") return;
+    const textMuted = cssVar("--muted") || "#8B9CAF";
+    const textMain = cssVar("--text") || "#E6EDF5";
+    const borderCol = cssVar("--border") || "#263342";
+    const colAccent = cssVar("--accent") || "#19B6A0";
+    const colOk = cssVar("--ok") || "#35C98A";
+    const colWarn = cssVar("--warn") || "#E7A746";
+    const colDanger = cssVar("--danger") || "#E15B65";
+    const surfaceCol = cssVar("--surface") || "#111923";
+
+    // 1. Traffic Area Chart
+    ecTraffic = ensureChart("ec-traffic-area", ecTraffic);
+    if (ecTraffic) {
+      const evs = [...getTimeFilteredEvents()].sort((a, b) => (a.ts || 0) - (b.ts || 0));
+      const minTs = evs[0]?.ts || 0;
+      const maxTs = evs[evs.length - 1]?.ts || minTs;
+      const span = Math.max(1, maxTs - minTs);
+      const nBuckets = 12;
+      const labels = [];
+      const allowArr = new Array(nBuckets).fill(0);
+      const blockArr = new Array(nBuckets).fill(0);
+      for (let i = 0; i < nBuckets; i++) {
+        const t = minTs + Math.round((span * i) / (nBuckets - 1));
+        labels.push(t ? new Date(t * 1000).toLocaleTimeString([], { hour: "2-digit", minute: "2-digit" }) : `T${i + 1}`);
+      }
+      for (const e of evs) {
+        const idx = span <= 1 ? nBuckets - 1 : Math.min(nBuckets - 1, Math.floor((((e.ts || minTs) - minTs) / span) * nBuckets));
+        if (e.kind === "allow") allowArr[idx] += 1;
+        else if (isBlockEvent(e)) blockArr[idx] += 1;
+      }
+      ecTraffic.setOption({
+        backgroundColor: "transparent",
+        tooltip: { trigger: "axis", backgroundColor: surfaceCol, borderColor: borderCol, textStyle: { color: textMain, fontSize: 12 } },
+        legend: { bottom: 0, textStyle: { color: textMuted, fontSize: 11 }, data: ["Allowed", "Blocked"] },
+        grid: { left: 36, right: 14, top: 14, bottom: 34 },
+        xAxis: { type: "category", boundaryGap: false, data: labels, axisLabel: { color: textMuted, fontSize: 11 }, axisLine: { lineStyle: { color: borderCol } } },
+        yAxis: { type: "value", splitLine: { lineStyle: { color: borderCol, type: "dashed" } }, axisLabel: { color: textMuted, fontSize: 11 } },
+        series: [
+          {
+            name: "Allowed",
+            type: "line",
+            smooth: true,
+            symbol: "none",
+            data: allowArr,
+            lineStyle: { width: 2, color: colOk },
+            itemStyle: { color: colOk },
+            areaStyle: { color: new echarts.graphic.LinearGradient(0, 0, 0, 1, [{ offset: 0, color: "rgba(53,201,138,0.28)" }, { offset: 1, color: "rgba(53,201,138,0.02)" }]) },
+          },
+          {
+            name: "Blocked",
+            type: "line",
+            smooth: true,
+            symbol: "none",
+            data: blockArr,
+            lineStyle: { width: 2, color: colDanger },
+            itemStyle: { color: colDanger },
+            areaStyle: { color: new echarts.graphic.LinearGradient(0, 0, 0, 1, [{ offset: 0, color: "rgba(225,91,101,0.28)" }, { offset: 1, color: "rgba(225,91,101,0.02)" }]) },
+          },
+        ],
+      }, true);
+    }
+
+    // 2. AP-Wise & Client-Wise Stacked Bar Chart
+    ecEntity = ensureChart("ec-entity-bar", ecEntity);
+    if (ecEntity) {
+      const desc = $("entity-chart-desc");
+      let names = [];
+      let allowData = [];
+      let blockData = [];
+      if (state.entityView === "ap") {
+        if (desc) desc.textContent = "Allowed vs blocked events per access point.";
+        for (const ap of state.aps) {
+          const apEv = state.events.filter((e) => e.ap_name === ap.name);
+          names.push(ap.name);
+          allowData.push(apEv.filter((e) => e.kind === "allow").length);
+          blockData.push(apEv.filter(isBlockEvent).length);
+        }
+      } else {
+        if (desc) desc.textContent = "Allowed vs blocked events per connected client or device.";
+        const map = new Map();
+        for (const e of state.events) {
+          if (e.kind !== "allow" && !isBlockEvent(e)) continue;
+          const k = resolveUserLabel(e);
+          if (!map.has(k)) map.set(k, { allow: 0, block: 0 });
+          const row = map.get(k);
+          if (e.kind === "allow") row.allow += 1;
+          else row.block += 1;
+        }
+        const top = [...map.entries()].sort((a, b) => (b[1].allow + b[1].block) - (a[1].allow + a[1].block)).slice(0, 6);
+        names = top.map((x) => x[0]);
+        allowData = top.map((x) => x[1].allow);
+        blockData = top.map((x) => x[1].block);
+      }
+      ecEntity.setOption({
+        backgroundColor: "transparent",
+        tooltip: { trigger: "axis", axisPointer: { type: "shadow" }, backgroundColor: surfaceCol, borderColor: borderCol, textStyle: { color: textMain, fontSize: 12 } },
+        legend: { bottom: 0, textStyle: { color: textMuted, fontSize: 11 }, data: ["Allowed", "Blocked"] },
+        grid: { left: 40, right: 14, top: 14, bottom: 34 },
+        xAxis: { type: "category", data: names.length ? names : ["No Data"], axisLabel: { color: textMuted, fontSize: 11 }, axisLine: { lineStyle: { color: borderCol } } },
+        yAxis: { type: "value", splitLine: { lineStyle: { color: borderCol, type: "dashed" } }, axisLabel: { color: textMuted, fontSize: 11 } },
+        series: [
+          { name: "Allowed", type: "bar", stack: "tot", barMaxWidth: 32, data: allowData.length ? allowData : [0], itemStyle: { color: colOk, borderRadius: [0, 0, 0, 0] } },
+          { name: "Blocked", type: "bar", stack: "tot", barMaxWidth: 32, data: blockData.length ? blockData : [0], itemStyle: { color: colDanger, borderRadius: [3, 3, 0, 0] } },
+        ],
+      }, true);
+    }
+
+    // 3. Security Posture Donut Chart
+    ecSecDonut = ensureChart("ec-sec-donut", ecSecDonut);
+    if (ecSecDonut) {
+      const allow = state.events.filter((e) => e.kind === "allow").length;
+      const block = state.events.filter(isBlockEvent).length;
+      const sync = Math.max(0, state.events.length - allow - block);
+      ecSecDonut.setOption({
+        backgroundColor: "transparent",
+        tooltip: { trigger: "item", backgroundColor: surfaceCol, borderColor: borderCol, textStyle: { color: textMain, fontSize: 12 } },
+        legend: { orient: "vertical", right: 8, top: "middle", textStyle: { color: textMuted, fontSize: 12 } },
+        series: [
+          {
+            name: "Events",
+            type: "pie",
+            radius: ["54%", "78%"],
+            center: ["34%", "50%"],
+            label: { show: false },
+            data: [
+              { value: allow, name: `Allowed (${allow})`, itemStyle: { color: colOk } },
+              { value: block, name: `Blocked (${block})`, itemStyle: { color: colDanger } },
+              { value: sync, name: `Sync/Sys (${sync})`, itemStyle: { color: borderCol } },
+            ],
+          },
+        ],
+      }, true);
+      const secData = computeSecurityAnalytics();
+      const summaryEl = $("sec-posture-summary");
+      if (summaryEl) {
+        const highRisk = secData.riskRows.filter((r) => r.score >= 65).length;
+        const uncovered = secData.riskRows.filter((r) => !r.covered).length;
+        summaryEl.innerHTML = `
+          <span class="badge badge-info">${secData.alerts.length} active alert${secData.alerts.length === 1 ? "" : "s"}</span>
+          <span class="badge ${highRisk ? "badge-off" : "badge-ok"}">${highRisk} high-risk device${highRisk === 1 ? "" : "s"}</span>
+          <span class="badge ${uncovered ? "badge-warn" : "badge-ok"}">${uncovered} uncovered client${uncovered === 1 ? "" : "s"}</span>`;
+      }
+    }
+
+    // 4. Application & Protocol Analytics Bar Chart
+    ecAppBar = ensureChart("ec-app-bar", ecAppBar);
+    if (ecAppBar) {
+      const appDesc = $("app-chart-desc");
+      let labels = [];
+      let vals = [];
+      let unit = "MB";
+      let barCol = colAccent;
+      if (state.appView === "apps") {
+        if (appDesc) appDesc.textContent = "Top applications by cumulative data volume (MB).";
+        const map = new Map();
+        for (const u of state.usage) {
+          if (u.app_name === "Wi-Fi Total") continue;
+          map.set(u.app_name, (map.get(u.app_name) || 0) + toMb(Number(u.rx_bytes || 0) + Number(u.tx_bytes || 0)));
+        }
+        const top = [...map.entries()].sort((a, b) => b[1] - a[1]).slice(0, 6);
+        labels = top.map((x) => x[0]).reverse();
+        vals = top.map((x) => Number(x[1].toFixed(2))).reverse();
+      } else {
+        if (appDesc) appDesc.textContent = "Observed traffic events grouped by protocol and port.";
+        unit = "events";
+        barCol = colWarn;
+        const pMap = new Map();
+        for (const e of state.events) {
+          const d = parseEventDetail(e.message);
+          const lbl = formatProtoLabel(d.proto, d.port);
+          if (lbl !== "Other") pMap.set(lbl, (pMap.get(lbl) || 0) + 1);
+        }
+        const top = [...pMap.entries()].sort((a, b) => b[1] - a[1]).slice(0, 6);
+        labels = top.map((x) => x[0]).reverse();
+        vals = top.map((x) => x[1]).reverse();
+      }
+      ecAppBar.setOption({
+        backgroundColor: "transparent",
+        tooltip: { trigger: "axis", axisPointer: { type: "shadow" }, backgroundColor: surfaceCol, borderColor: borderCol, textStyle: { color: textMain, fontSize: 12 } },
+        grid: { left: 105, right: 24, top: 10, bottom: 24 },
+        xAxis: { type: "value", name: unit, nameTextStyle: { color: textMuted, fontSize: 11 }, splitLine: { lineStyle: { color: borderCol, type: "dashed" } }, axisLabel: { color: textMuted, fontSize: 11 } },
+        yAxis: { type: "category", data: labels.length ? labels : ["No data"], axisLabel: { color: textMain, fontSize: 11 }, axisLine: { lineStyle: { color: borderCol } } },
+        series: [{ type: "bar", barMaxWidth: 18, data: vals.length ? vals : [0], itemStyle: { color: barCol, borderRadius: [0, 3, 3, 0] } }],
+      }, true);
+    }
+  }
+
+  function showNodeInspector(data) {
+    const layout = $("topology-layout");
+    const panel = $("topology-inspector");
+    if (!layout || !panel) return;
+    layout.classList.add("with-inspector");
+    panel.classList.remove("hidden");
+
+    let rowsHtml = "";
+    let actionHtml = "";
+    if (data.kind === "central") {
+      rowsHtml = `
+        <div class="inspector-k">Role</div><div class="inspector-v">Central Controller</div>
+        <div class="inspector-k">APs Online</div><div class="inspector-v num">${state.aps.filter((a) => a.online).length} / ${state.aps.length}</div>
+        <div class="inspector-k">Policies</div><div class="inspector-v num">${state.profiles.length} profiles, ${state.devices.length} device rules</div>`;
+    } else if (data.kind === "ap") {
+      const ap = state.aps.find((a) => String(a.id) === String(data.apId));
+      const apClients = state.clients.filter((c) => c.status === "connected" && c.ap_name === ap?.name).length;
+      rowsHtml = `
+        <div class="inspector-k">Status</div><div class="inspector-v">${stateBadge(ap?.online, "Online", "Offline")}</div>
+        <div class="inspector-k">IP Address</div><div class="inspector-v mono">${esc(ap?.last_ip || "-")}</div>
+        <div class="inspector-k">Clients</div><div class="inspector-v num">${apClients} connected</div>
+        <div class="inspector-k">Active Grants</div><div class="inspector-v mono num">${ap?.active_grants4 || 0} (4t) / ${ap?.active_grants5 || 0} (5t)</div>
+        <div class="inspector-k">Sync State</div><div class="inspector-v">${syncBarHtml(ap?.applied_version || 0, state.site?.config_version || 1)}</div>`;
+      actionHtml = `<button class="btn btn-ghost btn-sm" type="button" id="insp-goto-aps">Open Access Points</button>`;
+    } else if (data.kind === "client") {
+      const c = state.clients.find((x) => x.mac === data.mac);
+      const dev = state.devices.find((d) => String(d.client || "").toLowerCase() === String(c?.mac || "").toLowerCase() || String(d.client || "").toLowerCase() === String(c?.ip || "").toLowerCase());
+      const pols = dev?.profile_names?.length ? dev.profile_names.join(", ") : (dev?.profile_name || "Default-Deny / Extension");
+      rowsHtml = `
+        <div class="inspector-k">IP / MAC</div><div class="inspector-v mono">${esc(c?.ip || "-")} / ${esc(c?.mac || "-")}</div>
+        <div class="inspector-k">AP / Band</div><div class="inspector-v">${esc(c?.ap_name || "-")} (${esc(c?.band || "-")})</div>
+        <div class="inspector-k">Vendor</div><div class="inspector-v">${esc(c?.manufacturer || "Unknown")}</div>
+        <div class="inspector-k">Policy</div><div class="inspector-v">${esc(pols)}</div>`;
+      actionHtml = `<button class="btn btn-primary btn-sm" type="button" data-allow-client-mac="${esc(c?.mac || "")}" data-allow-client-name="${esc(c?.hostname || c?.mac || "")}">Manage Rule</button>`;
+    }
+
+    panel.innerHTML = `
+      <div class="inspector-head">
+        <span class="inspector-title">${esc(data.label)}</span>
+        <button class="btn btn-ghost btn-sm" type="button" id="insp-close-btn">Close</button>
+      </div>
+      <div class="inspector-kv">${rowsHtml}</div>
+      ${actionHtml ? `<div class="toolbar">${actionHtml}</div>` : ""}`;
+
+    $("insp-close-btn")?.addEventListener("click", () => {
+      panel.classList.add("hidden");
+      layout.classList.remove("with-inspector");
+    });
+    $("insp-goto-aps")?.addEventListener("click", () => goToTab("aps"));
+  }
+
+  function renderTopology() {
+    const el = $("cy-topology");
+    if (!el || typeof cytoscape === "undefined") return;
+    const colAccent = cssVar("--accent") || "#19B6A0";
+    const colOk = cssVar("--ok") || "#35C98A";
+    const colWarn = cssVar("--warn") || "#E7A746";
+    const colDanger = cssVar("--danger") || "#E15B65";
+    const colText = cssVar("--text") || "#E6EDF5";
+    const colBorder = cssVar("--border-strong") || "#3D4F66";
+    const colBg = cssVar("--surface") || "#111923";
+
+    const elements = [
+      { data: { id: "central", label: "AppGate Central", kind: "central", color: colAccent } },
+    ];
+
+    const ruleSet = new Set(state.devices.filter((d) => d.enabled).map((d) => String(d.client || "").toLowerCase()));
+    const apByName = new Map();
+    for (const ap of state.aps) {
+      const id = `ap_${ap.id}`;
+      apByName.set(ap.name, id);
+      const count = state.clients.filter((c) => c.status === "connected" && c.ap_name === ap.name).length;
+      elements.push({
+        data: { id, apId: ap.id, label: `${ap.name} (${count})`, kind: "ap", color: ap.online ? colOk : colDanger },
+      });
+      elements.push({
+        data: { id: `e_c_${id}`, source: "central", target: id, color: ap.online ? colOk : colDanger },
+      });
+    }
+
+    const connected = state.clients.filter((c) => c.status === "connected");
+    for (const c of connected) {
+      const cid = `cl_${c.mac}`;
+      const mac = String(c.mac || "").toLowerCase();
+      const ip = String(c.ip || "").toLowerCase();
+      const covered = ruleSet.has(mac) || ruleSet.has(ip);
+      elements.push({
+        data: { id: cid, mac: c.mac, label: c.hostname || c.ip || c.mac, kind: "client", color: covered ? colAccent : colWarn },
+      });
+      const parentAp = apByName.get(c.ap_name) || "central";
+      elements.push({
+        data: { id: `e_${parentAp}_${cid}`, source: parentAp, target: cid, color: covered ? colAccent : colWarn },
+      });
+    }
+
+    if (!cyTopo) {
+      cyTopo = cytoscape({
+        container: el,
+        elements,
+        style: [
+          {
+            selector: "node",
+            style: {
+              "background-color": "data(color)",
+              "border-color": colBg,
+              "border-width": 2,
+              label: "data(label)",
+              color: colText,
+              "font-size": 11,
+              "text-valign": "bottom",
+              "text-margin-y": 6,
+              width: 28,
+              height: 28,
+            },
+          },
+          {
+            selector: "node[kind='central']",
+            style: { shape: "round-rectangle", width: 34, height: 34 },
+          },
+          {
+            selector: "node[kind='ap']",
+            style: { shape: "round-diamond", width: 32, height: 32 },
+          },
+          {
+            selector: "edge",
+            style: {
+              width: 1.8,
+              "line-color": "data(color)",
+              "target-arrow-color": "data(color)",
+              "target-arrow-shape": "triangle",
+              "curve-style": "bezier",
+              opacity: 0.78,
+            },
+          },
+        ],
+        layout: { name: "breadthfirst", directed: true, padding: 28, spacingFactor: 1.25 },
+      });
+      cyTopo.on("tap", "node", (evt) => showNodeInspector(evt.target.data()));
+    } else {
+      cyTopo.json({ elements });
+      cyTopo.style()
+        .selector("node")
+        .style({ color: colText, "border-color": colBg })
+        .update();
+      cyTopo.layout({ name: "breadthfirst", directed: true, padding: 28, spacingFactor: 1.25 }).run();
+    }
+  }
+
   function renderOverview() {
     const connected = state.clients.filter((c) => c.status === "connected");
     const ruleClients = new Set(state.devices.filter((d) => d.enabled).map((d) => String(d.client || "").toLowerCase()));
@@ -1392,10 +1787,8 @@
         : "No wireless stations connected. Onboard an AP or assign Device Rules in advance.";
     }
 
-    renderApWiseChart();
-    renderUserWiseChart();
-    renderTrafficPosture();
-    renderTopDestinations();
+    renderTopology();
+    renderNocCharts();
     renderUsageReport();
 
     const apsBody = $("overview-aps-body");
@@ -1418,16 +1811,21 @@
     const evBody = $("overview-events-body");
     const recent = state.events.slice(0, 8);
     if (!recent.length) {
-      evBody.innerHTML = `<tr><td colspan="4" class="empty-cell">No events reported yet.</td></tr>`;
+      evBody.innerHTML = `<tr><td colspan="5" class="empty-cell">No events reported yet.</td></tr>`;
     } else {
       evBody.innerHTML = recent
         .map((e) => {
-          const lvlClass = e.level === "error" ? "badge-off" : e.level === "warn" ? "badge-warn" : "badge-info";
+          const d = parseEventDetail(e.message);
+          const kCls = e.kind === "allow" ? "badge-ok" : isBlockEvent(e) ? "badge-off" : "badge-info";
+          const client = resolveUserLabel(e);
+          const proto = d.proto !== "-" ? formatProtoLabel(d.proto, d.port) : "-";
+          const dest = d.dest !== "-" ? d.dest : e.message;
           return `<tr>
             <td class="muted num">${fmtTime(e.ts)}</td>
             <td>${esc(e.ap_name)}</td>
-            <td><span class="badge ${lvlClass}">${esc(e.level)}</span></td>
-            <td>${esc(e.message)}</td>
+            <td>${esc(client)}</td>
+            <td><span class="badge ${kCls}">${esc(e.kind)}</span></td>
+            <td class="mono">${esc(proto !== "-" ? `${proto} -> ${dest}` : dest)}</td>
           </tr>`;
         })
         .join("");
@@ -2271,11 +2669,43 @@
   $("dash-onboard-ap")?.addEventListener("click", () => goToTab("aps"));
   $("dash-manage-clients")?.addEventListener("click", () => goToTab("clients"));
   $("dash-view-aps")?.addEventListener("click", () => goToTab("aps"));
-  $("dash-view-events")?.addEventListener("click", () => goToTab("events"));
   $("dash-view-recent-events")?.addEventListener("click", () => goToTab("events"));
-  $("dash-view-categories")?.addEventListener("click", () => goToTab("categories"));
+  $("dash-view-security")?.addEventListener("click", () => goToTab("security"));
+  $("topo-fit-btn")?.addEventListener("click", () => cyTopo?.fit(undefined, 24));
   $("dash-export-csv")?.addEventListener("click", () => exportEvents("csv"));
   $("dash-export-json")?.addEventListener("click", () => exportEvents("json"));
+
+  document.querySelectorAll("[data-time-win]").forEach((btn) => {
+    btn.onclick = () => {
+      state.timeWin = btn.dataset.timeWin;
+      document.querySelectorAll("[data-time-win]").forEach((b) => b.classList.toggle("active", b === btn));
+      renderNocCharts();
+    };
+  });
+
+  document.querySelectorAll("[data-entity-view]").forEach((btn) => {
+    btn.onclick = () => {
+      state.entityView = btn.dataset.entityView;
+      document.querySelectorAll("[data-entity-view]").forEach((b) => b.classList.toggle("active", b === btn));
+      renderNocCharts();
+    };
+  });
+
+  document.querySelectorAll("[data-app-view]").forEach((btn) => {
+    btn.onclick = () => {
+      state.appView = btn.dataset.appView;
+      document.querySelectorAll("[data-app-view]").forEach((b) => b.classList.toggle("active", b === btn));
+      renderNocCharts();
+    };
+  });
+
+  window.addEventListener("resize", useDebounce(() => {
+    ecTraffic?.resize();
+    ecEntity?.resize();
+    ecSecDonut?.resize();
+    ecAppBar?.resize();
+    cyTopo?.resize();
+  }, 150));
 
   document.querySelectorAll("[data-ap-view]").forEach((btn) => {
     btn.onclick = () => {

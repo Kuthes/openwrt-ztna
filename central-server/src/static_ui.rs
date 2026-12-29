@@ -20,3 +20,25 @@ pub async fn app_js() -> Response {
     )
         .into_response()
 }
+
+pub async fn echarts_js() -> Response {
+    (
+        [
+            (header::CONTENT_TYPE, "application/javascript; charset=utf-8"),
+            (header::CACHE_CONTROL, "public, max-age=86400"),
+        ],
+        include_str!("../ui/vendor/echarts.min.js"),
+    )
+        .into_response()
+}
+
+pub async fn cytoscape_js() -> Response {
+    (
+        [
+            (header::CONTENT_TYPE, "application/javascript; charset=utf-8"),
+            (header::CACHE_CONTROL, "public, max-age=86400"),
+        ],
+        include_str!("../ui/vendor/cytoscape.min.js"),
+    )
+        .into_response()
+}
