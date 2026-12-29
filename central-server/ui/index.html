@@ -71,6 +71,10 @@
           <button class="nav-item" data-tab="events">
             <span class="nav-item-main"><svg class="nav-icon" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.75" aria-hidden="true"><path d="M4 6h16M4 12h16M4 18h10"/></svg><span class="nav-label">Events</span></span>
           </button>
+          <button class="nav-item" data-tab="security">
+            <span class="nav-item-main"><svg class="nav-icon" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.75" aria-hidden="true"><path d="M12 3l7 3v6c0 5-3.5 8-7 9-3.5-1-7-4-7-9V6l7-3z"/><path d="M12 8v4M12 16h.01"/></svg><span class="nav-label">Security</span></span>
+            <span id="nav-cnt-sec" class="nav-count">0</span>
+          </button>
         </div>
 
         <div class="nav-group">
@@ -281,6 +285,119 @@
                   <tbody id="overview-events-body"></tbody>
                 </table>
               </div>
+            </div>
+          </div>
+        </section>
+
+        <!-- Security Analytics Tab -->
+        <section id="tab-security" class="tab-panel hidden">
+          <div class="metric-strip sec-metric-strip">
+            <div class="metric-cell">
+              <div class="metric-label">Blocked Connections</div>
+              <div id="sec-kpi-blocked" class="metric-value">0</div>
+              <div id="sec-kpi-blocked-sub" class="metric-sub">0% of recent traffic</div>
+            </div>
+            <div class="metric-cell">
+              <div class="metric-label">Unauthorized Attempts</div>
+              <div id="sec-kpi-unauth" class="metric-value">0</div>
+              <div id="sec-kpi-unauth-sub" class="metric-sub">Unique sources: 0</div>
+            </div>
+            <div class="metric-cell">
+              <div class="metric-label">DNS &amp; Bypass Anomalies</div>
+              <div id="sec-kpi-dns" class="metric-value">0</div>
+              <div id="sec-kpi-dns-sub" class="metric-sub">DoT / DoH / raw-IP / entropy</div>
+            </div>
+            <div class="metric-cell">
+              <div class="metric-label">Security Event Alerts</div>
+              <div id="sec-kpi-alerts" class="metric-value">0</div>
+              <div id="sec-kpi-alerts-sub" class="metric-sub">Active findings</div>
+            </div>
+          </div>
+
+          <div class="card">
+            <div class="card-header">
+              <div class="card-header-titles">
+                <h2>Security Event Alerts</h2>
+                <p class="card-desc">Real-time findings derived from AP drops, bypass attempts, and uncovered clients.</p>
+              </div>
+              <div class="toolbar">
+                <button id="sec-export-csv" class="btn btn-ghost btn-sm" type="button">Export Report CSV</button>
+                <button id="sec-export-json" class="btn btn-ghost btn-sm" type="button">Export JSON</button>
+              </div>
+            </div>
+            <div id="sec-alerts-body" class="card-body"></div>
+          </div>
+
+          <div class="dash-charts-grid">
+            <div class="card">
+              <div class="card-header">
+                <div class="card-header-titles">
+                  <h2>Blocked Connection Analysis</h2>
+                  <p class="card-desc">Breakdown by firewall rule, protocol, and top blocked targets.</p>
+                </div>
+                <div class="seg-group" role="group" aria-label="Blocked analysis view">
+                  <button class="seg-btn active" type="button" data-sec-blk="rules">By Rule &amp; Port</button>
+                  <button class="seg-btn" type="button" data-sec-blk="targets">Top Targets</button>
+                </div>
+              </div>
+              <div id="sec-blocked-body" class="card-body"></div>
+            </div>
+
+            <div class="card">
+              <div class="card-header">
+                <div class="card-header-titles">
+                  <h2>DNS Anomaly Detection</h2>
+                  <p class="card-desc">Encrypted DNS bypasses (DoT/DoH), raw-IP destinations, and suspicious domains.</p>
+                </div>
+              </div>
+              <div id="sec-dns-body" class="card-body"></div>
+            </div>
+          </div>
+
+          <div class="card">
+            <div class="card-header">
+              <div class="card-header-titles">
+                <h2>Device Risk Scores</h2>
+                <p class="card-desc">Transparent 0 to 100 risk scoring based on block rate, bypass probes, and policy coverage.</p>
+              </div>
+            </div>
+            <div class="table-wrap">
+              <table>
+                <thead>
+                  <tr>
+                    <th>Device</th>
+                    <th>MAC / IP</th>
+                    <th>Risk Score</th>
+                    <th>Blocked / Total</th>
+                    <th>Risk Factors</th>
+                    <th>Actions</th>
+                  </tr>
+                </thead>
+                <tbody id="sec-risk-body"></tbody>
+              </table>
+            </div>
+          </div>
+
+          <div class="card">
+            <div class="card-header">
+              <div class="card-header-titles">
+                <h2>Unauthorized Access Attempts</h2>
+                <p class="card-desc">Sources repeatedly hitting default-deny or device block rules.</p>
+              </div>
+            </div>
+            <div class="table-wrap">
+              <table>
+                <thead>
+                  <tr>
+                    <th>Source IP / MAC</th>
+                    <th>Device</th>
+                    <th>Attempts</th>
+                    <th>Targeted Ports</th>
+                    <th>Last Attempt</th>
+                  </tr>
+                </thead>
+                <tbody id="sec-unauth-body"></tbody>
+              </table>
             </div>
           </div>
         </section>

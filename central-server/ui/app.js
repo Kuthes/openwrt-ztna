@@ -16,6 +16,7 @@
     dashApView: "fleet",
     dashUserView: "users",
     dashUsageView: "device",
+    secBlkView: "rules",
     expandedDeviceKey: null,
   };
 
@@ -271,6 +272,7 @@
     $("nav-cnt-wf").textContent = state.webFilters.length;
 
     renderOverview();
+    renderSecurityAnalytics();
     renderAps();
     renderClients();
     renderAccounts();
@@ -1042,6 +1044,337 @@
           })
           .join("")}
       </div>`;
+  }
+
+  function computeSecurityAnalytics() {
+    const blockedEvents = state.events.filter(isBlockEvent);
+    const totalTraffic = state.events.filter((e) => e.kind === "allow" || isBlockEvent(e)).length;
+    const blockPct = totalTraffic ? Math.round((blockedEvents.length / totalTraffic) * 100) : 0;
+
+    // 1. Blocked Connection Analysis (by rule & port + targets)
+    const ruleCounts = new Map([
+      ["Default-Deny (appgate-drop)", 0],
+      ["Device Blocklist (appgate-block-dev)", 0],
+      ["Global Web Filter (appgate-block-web)", 0],
+      ["Proxy / Auth Denied", 0],
+    ]);
+    const portCounts = new Map();
+    const targetCounts = new Map();
+    const sourceMap = new Map();
+
+    for (const e of blockedEvents) {
+      const msg = String(e.message || "");
+      const mLow = msg.toLowerCase();
+      if (mLow.includes("appgate-block-dev")) ruleCounts.set("Device Blocklist (appgate-block-dev)", ruleCounts.get("Device Blocklist (appgate-block-dev)") + 1);
+      else if (mLow.includes("appgate-block-web")) ruleCounts.set("Global Web Filter (appgate-block-web)", ruleCounts.get("Global Web Filter (appgate-block-web)") + 1);
+      else if (mLow.includes("proxy") || mLow.includes("403") || mLow.includes("407") || mLow.includes("auth")) ruleCounts.set("Proxy / Auth Denied", ruleCounts.get("Proxy / Auth Denied") + 1);
+      else ruleCounts.set("Default-Deny (appgate-drop)", ruleCounts.get("Default-Deny (appgate-drop)") + 1);
+
+      const d = parseEventDetail(msg);
+      const pLabel = formatProtoLabel(d.proto, d.port);
+      if (pLabel !== "Other") portCounts.set(pLabel, (portCounts.get(pLabel) || 0) + 1);
+      if (d.dest && d.dest !== "-") targetCounts.set(d.dest, (targetCounts.get(d.dest) || 0) + 1);
+
+      const macMatch = msg.match(/\(([0-9a-f]{2}(?::[0-9a-f]{2}){5})\)/i);
+      const ipMatch = msg.match(/\b(\d{1,3}(?:\.\d{1,3}){3})\b/);
+      const srcKey = (macMatch ? macMatch[1].toLowerCase() : "") || (ipMatch ? ipMatch[1] : "") || resolveUserLabel(e);
+      if (!sourceMap.has(srcKey)) {
+        sourceMap.set(srcKey, {
+          key: srcKey,
+          ip: ipMatch ? ipMatch[1] : "-",
+          mac: macMatch ? macMatch[1].toLowerCase() : "",
+          device: resolveUserLabel(e),
+          count: 0,
+          ports: new Set(),
+          lastTs: e.ts || 0,
+        });
+      }
+      const s = sourceMap.get(srcKey);
+      s.count += 1;
+      if (d.port) s.ports.add(`${d.proto}/${d.port}`);
+      if ((e.ts || 0) > s.lastTs) s.lastTs = e.ts || 0;
+    }
+
+    // 2. DNS & Protocol Anomaly Detection
+    const anomalies = [];
+    const seenAnom = new Set();
+    const dohHosts = new Set(["dns.google", "cloudflare-dns.com", "one.one.one.one", "dns.quad9.net", "doh.opendns.com"]);
+    for (const e of state.events) {
+      const d = parseEventDetail(e.message);
+      if (d.port === 853) {
+        const k = `dot:${d.dest}`;
+        if (!seenAnom.has(k)) {
+          seenAnom.add(k);
+          anomalies.push({ type: "DoT Bypass Probe", indicator: `${d.dest} (${d.proto}/853)`, severity: "high", detail: "Encrypted DNS over TLS attempt" });
+        }
+      } else if (d.proto === "UDP" && d.port === 443) {
+        const k = `quic:${d.dest}`;
+        if (!seenAnom.has(k)) {
+          seenAnom.add(k);
+          anomalies.push({ type: "QUIC / HTTP3 Probe", indicator: `${d.dest} (UDP/443)`, severity: "medium", detail: "QUIC bypasses TCP proxy inspection" });
+        }
+      }
+    }
+    for (const u of state.usage) {
+      const app = String(u.app_name || "").toLowerCase();
+      if (!app || app === "wi-fi total") continue;
+      if (dohHosts.has(app)) {
+        const k = `doh:${app}`;
+        if (!seenAnom.has(k)) {
+          seenAnom.add(k);
+          anomalies.push({ type: "DoH Resolver Traffic", indicator: `${app} (${u.device_name})`, severity: "high", detail: "Known DNS-over-HTTPS provider" });
+        }
+      } else if (/^\d{1,3}(\.\d{1,3}){3}$/.test(app)) {
+        const k = `rawip:${app}`;
+        if (!seenAnom.has(k)) {
+          seenAnom.add(k);
+          anomalies.push({ type: "Direct-to-IP Flow", indicator: `${app} (${u.device_name})`, severity: "medium", detail: "Connection bypassed DNS resolution" });
+        }
+      } else if (app.length > 32 || (app.split(".").length >= 5)) {
+        const k = `entropy:${app}`;
+        if (!seenAnom.has(k)) {
+          seenAnom.add(k);
+          anomalies.push({ type: "Long / High-Depth Domain", indicator: `${app} (${u.device_name})`, severity: "low", detail: "Unusually long or deeply nested hostname" });
+        }
+      }
+    }
+
+    // 3. Device Risk Scores (0-100)
+    const ruleSet = new Set(state.devices.filter((d) => d.enabled).map((d) => String(d.client || "").toLowerCase()));
+    const ipToMac = new Map();
+    const devMap = new Map();
+    const ensureDev = (key, label, mac, ip, covered) => {
+      if (!devMap.has(key)) {
+        devMap.set(key, { key, label, mac, ip, allow: 0, block: 0, dotOrQuic: 0, covered });
+      }
+      return devMap.get(key);
+    };
+    for (const c of state.clients) {
+      const mac = String(c.mac || "").toLowerCase();
+      const ip = String(c.ip || "").toLowerCase();
+      if (ip && mac) ipToMac.set(ip, mac);
+      const covered = ruleSet.has(mac) || ruleSet.has(ip);
+      ensureDev(mac || ip, c.hostname || mac || ip, mac, ip, covered);
+    }
+    for (const e of state.events) {
+      if (e.kind !== "allow" && !isBlockEvent(e)) continue;
+      const msg = String(e.message || "");
+      const macMatch = msg.match(/\(([0-9a-f]{2}(?::[0-9a-f]{2}){5})\)/i);
+      const ipMatch = msg.match(/\b(\d{1,3}(?:\.\d{1,3}){3})\b/);
+      const ip = ipMatch ? ipMatch[1] : "";
+      const mac = (macMatch ? macMatch[1].toLowerCase() : "") || (ip ? ipToMac.get(ip) || "" : "");
+      const key = mac || ip || resolveUserLabel(e);
+      const covered = ruleSet.has(mac) || ruleSet.has(ip);
+      const row = ensureDev(key, resolveUserLabel(e), mac, ip, covered);
+      if (e.kind === "allow") row.allow += 1;
+      else row.block += 1;
+      const d = parseEventDetail(msg);
+      if (d.port === 853 || (d.proto === "UDP" && d.port === 443)) row.dotOrQuic += 1;
+    }
+
+    const riskRows = [...devMap.values()].map((d) => {
+      const tot = d.allow + d.block;
+      const bRate = tot ? d.block / tot : 0;
+      let score = 0;
+      const factors = [];
+      if (d.block >= 50) { score += 35; factors.push(`${d.block} blocked flows`); }
+      else if (d.block >= 10) { score += 20; factors.push(`${d.block} blocked flows`); }
+      else if (d.block > 0) { score += 8; factors.push(`${d.block} blocked`); }
+      if (bRate >= 0.8 && tot >= 5) { score += 25; factors.push(`${Math.round(bRate * 100)}% block rate`); }
+      else if (bRate >= 0.4 && tot >= 5) { score += 12; factors.push(`${Math.round(bRate * 100)}% block rate`); }
+      if (d.dotOrQuic > 0) { score += 20; factors.push(`${d.dotOrQuic} DoT/QUIC probe(s)`); }
+      if (!d.covered) { score += 15; factors.push("No Device Rule"); }
+      score = Math.min(100, score);
+      const tier = score >= 65 ? "High" : score >= 30 ? "Medium" : "Low";
+      return { ...d, total: tot, score, tier, factors: factors.length ? factors : ["Normal posture"] };
+    }).sort((a, b) => b.score - a.score);
+
+    // 4. Security Event Alerts
+    const alerts = [];
+    for (const r of riskRows) {
+      if (r.score >= 65) {
+        alerts.push({
+          severity: "High",
+          title: `High-risk device posture: ${r.label} (score ${r.score}/100)`,
+          detail: `${r.factors.join(", ")}. Review Device Rules or inspect blocked targets.`,
+        });
+      } else if (r.block >= 20) {
+        alerts.push({
+          severity: "Medium",
+          title: `Repeated blocked connections from ${r.label}`,
+          detail: `${r.block} outbound connections dropped in the current log window.`,
+        });
+      }
+    }
+    for (const a of anomalies.slice(0, 4)) {
+      alerts.push({
+        severity: a.severity === "high" ? "High" : "Medium",
+        title: `${a.type}: ${a.indicator}`,
+        detail: a.detail,
+      });
+    }
+    const curVer = state.site?.config_version ?? 1;
+    const outSync = state.aps.filter((a) => curVer > 0 && (a.applied_version || 0) < curVer);
+    if (outSync.length) {
+      alerts.push({
+        severity: "Medium",
+        title: `Policy out of sync on ${outSync.map((a) => a.name).join(", ")}`,
+        detail: "AP has not yet applied the latest compiled security policy.",
+      });
+    }
+
+    return {
+      blockedEvents,
+      blockPct,
+      ruleCounts,
+      portCounts,
+      targetCounts,
+      sources: [...sourceMap.values()].sort((a, b) => b.count - a.count),
+      anomalies,
+      riskRows,
+      alerts,
+    };
+  }
+
+  function exportSecurityReport(format) {
+    const data = computeSecurityAnalytics();
+    const stamp = new Date().toISOString().replace(/[:.]/g, "-").slice(0, 19);
+    if (format === "json") {
+      downloadFile(
+        `appgate-security-report-${stamp}.json`,
+        JSON.stringify({ alerts: data.alerts, device_risks: data.riskRows, dns_anomalies: data.anomalies, unauthorized_sources: data.sources }, null, 2),
+        "application/json"
+      );
+      toast("Exported Security Analytics report as JSON");
+      return;
+    }
+    const header = ["Device", "MAC", "IP", "Risk Score", "Tier", "Blocked", "Allowed", "Risk Factors"];
+    const lines = [
+      header.map(csvCell).join(","),
+      ...data.riskRows.map((r) => [r.label, r.mac, r.ip, r.score, r.tier, r.block, r.allow, r.factors.join("; ")].map(csvCell).join(",")),
+    ];
+    downloadFile(`appgate-security-report-${stamp}.csv`, lines.join("\r\n"), "text/csv;charset=utf-8");
+    toast("Exported Security Analytics report as CSV");
+  }
+
+  function renderSecurityAnalytics() {
+    const bodyAlerts = $("sec-alerts-body");
+    if (!bodyAlerts) return;
+    const data = computeSecurityAnalytics();
+
+    $("nav-cnt-sec").textContent = data.alerts.length;
+    $("sec-kpi-blocked").textContent = data.blockedEvents.length;
+    $("sec-kpi-blocked-sub").textContent = `${data.blockPct}% of recent traffic`;
+    $("sec-kpi-unauth").textContent = data.blockedEvents.length;
+    $("sec-kpi-unauth-sub").textContent = `Unique sources: ${data.sources.length}`;
+    $("sec-kpi-dns").textContent = data.anomalies.length;
+    $("sec-kpi-alerts").textContent = data.alerts.length;
+
+    bodyAlerts.innerHTML = data.alerts.length
+      ? `<div class="sec-alert-list">${data.alerts
+          .map((a) => {
+            const cls = a.severity === "High" ? "badge-off" : "badge-warn";
+            return `<div class="sec-alert-row">
+              <div class="sec-alert-main">
+                <span class="sec-alert-title">${esc(a.title)}</span>
+                <span class="sec-alert-desc">${esc(a.detail)}</span>
+              </div>
+              <span class="badge ${cls}">${esc(a.severity)}</span>
+            </div>`;
+          })
+          .join("")}</div>`
+      : `<div class="dash-empty">No active security alerts. All observed devices and DNS flows are within normal policy posture.</div>`;
+
+    const blkRoot = $("sec-blocked-body");
+    if (blkRoot) {
+      if (!data.blockedEvents.length) {
+        blkRoot.innerHTML = `<div class="dash-empty">No blocked connections recorded in the current window.</div>`;
+      } else if (state.secBlkView === "targets") {
+        const targets = [...data.targetCounts.entries()].sort((a, b) => b[1] - a[1]).slice(0, 7);
+        const maxT = Math.max(1, ...targets.map((x) => x[1]));
+        blkRoot.innerHTML = `<div class="hbar-list">${targets
+          .map(([t, c]) => `<div class="hbar-row">
+            <div class="hbar-meta"><span class="hbar-label"><span class="dest-host">${esc(t)}</span></span><span class="hbar-nums">${c} blocked</span></div>
+            <div class="hbar-track"><div class="hbar-fill-block" style="width:${Math.round((c / maxT) * 100)}%"></div></div>
+          </div>`)
+          .join("")}</div>`;
+      } else {
+        const rules = [...data.ruleCounts.entries()].filter((x) => x[1] > 0);
+        const ports = [...data.portCounts.entries()].sort((a, b) => b[1] - a[1]).slice(0, 4);
+        const maxR = Math.max(1, ...rules.map((x) => x[1]));
+        blkRoot.innerHTML = `
+          <div class="hbar-list">
+            ${rules
+              .map(([name, c]) => `<div class="hbar-row">
+                <div class="hbar-meta"><span class="hbar-label"><span class="hbar-label-text">${esc(name)}</span></span><span class="hbar-nums">${c}</span></div>
+                <div class="hbar-track"><div class="hbar-fill-block" style="width:${Math.round((c / maxR) * 100)}%"></div></div>
+              </div>`)
+              .join("")}
+          </div>
+          ${ports.length ? `<div class="timeline-section"><div class="timeline-head"><span>Top Blocked Ports</span></div><div class="tag-list">${ports.map(([p, c]) => `<span class="badge badge-off num">${esc(p)}: ${c}</span>`).join("")}</div></div>` : ""}`;
+      }
+    }
+
+    const dnsRoot = $("sec-dns-body");
+    if (dnsRoot) {
+      dnsRoot.innerHTML = data.anomalies.length
+        ? `<div class="sec-alert-list">${data.anomalies
+            .slice(0, 6)
+            .map((a) => {
+              const cls = a.severity === "high" ? "badge-off" : a.severity === "medium" ? "badge-warn" : "badge-info";
+              return `<div class="sec-alert-row">
+                <div class="sec-alert-main">
+                  <span class="sec-alert-title">${esc(a.type)}</span>
+                  <span class="sec-alert-desc mono">${esc(a.indicator)}</span>
+                </div>
+                <span class="badge ${cls}">${esc(a.severity)}</span>
+              </div>`;
+            })
+            .join("")}</div>`
+        : `<div class="dash-empty">No DNS bypasses (DoT/DoH), raw-IP flows, or suspicious domain patterns detected.</div>`;
+    }
+
+    const riskBody = $("sec-risk-body");
+    if (riskBody) {
+      riskBody.innerHTML = data.riskRows.length
+        ? data.riskRows
+            .map((r) => {
+              const fillCls = r.score >= 65 ? "risk-fill-high" : r.score >= 30 ? "risk-fill-med" : "risk-fill-low";
+              const bCls = r.score >= 65 ? "badge-off" : r.score >= 30 ? "badge-warn" : "badge-ok";
+              const idStr = r.mac || r.ip || "-";
+              return `<tr>
+                <td><strong>${esc(r.label)}</strong></td>
+                <td class="mono muted">${esc(idStr)}</td>
+                <td>
+                  <div class="risk-cell">
+                    <div class="risk-bar"><div class="${fillCls}" style="width:${r.score}%"></div></div>
+                    <span class="badge ${bCls} num">${r.score} (${r.tier})</span>
+                  </div>
+                </td>
+                <td class="mono num">${r.block} / ${r.total}</td>
+                <td class="muted small">${esc(r.factors.join(", "))}</td>
+                <td>${r.mac ? `<button class="btn btn-ghost btn-sm" type="button" data-allow-client-mac="${esc(r.mac)}" data-allow-client-name="${esc(r.label)}">Manage Rule</button>` : `<span class="muted small">-</span>`}</td>
+              </tr>`;
+            })
+            .join("")
+        : `<tr><td colspan="6" class="empty-cell">No devices observed yet.</td></tr>`;
+    }
+
+    const unauthBody = $("sec-unauth-body");
+    if (unauthBody) {
+      unauthBody.innerHTML = data.sources.length
+        ? data.sources
+            .slice(0, 12)
+            .map((s) => `<tr>
+              <td class="mono">${esc(s.ip)}${s.mac ? ` (${esc(s.mac)})` : ""}</td>
+              <td><strong>${esc(s.device)}</strong></td>
+              <td class="mono num"><span class="badge badge-off">${s.count}</span></td>
+              <td class="mono muted">${esc([...s.ports].slice(0, 5).join(", ") || "-")}</td>
+              <td class="muted num">${fmtTime(s.lastTs)}</td>
+            </tr>`)
+            .join("")
+        : `<tr><td colspan="5" class="empty-cell">No unauthorized connection attempts recorded.</td></tr>`;
+    }
   }
 
   function renderOverview() {
@@ -1881,6 +2214,7 @@
       { label: "Access Points", hint: "Monitor", run: () => goToTab("aps") },
       { label: "Clients", hint: "Monitor", run: () => goToTab("clients") },
       { label: "Events", hint: "Monitor", run: () => goToTab("events") },
+      { label: "Security Analytics", hint: "Monitor", run: () => goToTab("security") },
       { label: "Devices", hint: "Access Control", run: () => goToTab("devices") },
       { label: "Users", hint: "Access Control", run: () => goToTab("accounts") },
       { label: "Policies", hint: "Access Control", run: () => goToTab("profiles") },
@@ -1969,6 +2303,16 @@
 
   $("usage-export-csv")?.addEventListener("click", () => exportUsage("csv"));
   $("usage-export-json")?.addEventListener("click", () => exportUsage("json"));
+  $("sec-export-csv")?.addEventListener("click", () => exportSecurityReport("csv"));
+  $("sec-export-json")?.addEventListener("click", () => exportSecurityReport("json"));
+
+  document.querySelectorAll("[data-sec-blk]").forEach((btn) => {
+    btn.onclick = () => {
+      state.secBlkView = btn.dataset.secBlk;
+      document.querySelectorAll("[data-sec-blk]").forEach((b) => b.classList.toggle("active", b === btn));
+      renderSecurityAnalytics();
+    };
+  });
 
   $("modal-close").onclick = closeModal;
   $("modal-backdrop").onclick = (e) => {
