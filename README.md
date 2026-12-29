@@ -1,20 +1,51 @@
-# OpenWrt AppGate — Open-Source Community Edition
+# OpenWrt AppGate (Zero-Trust Wi-Fi & Per-App Access Controller)
 
 [![Release](https://img.shields.io/github/v/release/Kuthes/openwrt-ztna)](https://github.com/Kuthes/openwrt-ztna/releases)
 [![Build and Release](https://github.com/Kuthes/openwrt-ztna/actions/workflows/release.yml/badge.svg)](https://github.com/Kuthes/openwrt-ztna/actions/workflows/release.yml)
 [![License](https://img.shields.io/badge/License-Apache_2.0-blue.svg)](LICENSE)
 [![OpenWrt](https://img.shields.io/badge/OpenWrt-23.05%2B%20(fw4%2Fnftables)-00B5E2.svg)](OPENWRT_AP_REQUIREMENTS.md)
 
-An open-source, vendor-neutral **default-deny browser & single-application access controller** for **OpenWrt 23.05+ (`fw4` / `nftables`)** APs, multi-browser clients (**Firefox MV2**, **Chrome / Edge / Brave MV3**, plus a local **5-tuple Python `asyncio` helper**), and **Windows / Linux Single-App Enforcer Agents** (**Tally**, **Outlook**, **Microsoft Teams**, **Microsoft 365**).
+**Turn any OpenWrt 23.05+ access point into a default-deny Zero-Trust Wi-Fi firewall with a single-binary Rust control plane.**
 
-All forward traffic from wireless/LAN clients is **blocked by default** (`table inet appgate`, `hook forward priority -10`) except essential infrastructure (DNS, NTP, ICMP diagnostics, LAN/multicast). Only authenticated clients using the AppGate extensions, local helper, or host `app-agent` can open outbound connections—either directly via timed `nftables` grants (4-tuple or 5-tuple) or through the AP's authenticated SOCKS5 / HTTP CONNECT proxies, optionally restricted to a single application's domains/CIDRs/ports by **AP Policy Profiles**.
+---
+
+### 1. What problem does it solve?
+Standard Wi-Fi routers give every app on a connected laptop or phone unrestricted internet access the moment it joins the SSID. Enterprise NAC appliances solve this, but cost thousands and require cloud subscriptions. **AppGate** drops all unauthorized outbound traffic at the AP (`table inet appgate` in `nftables`) and permits only approved browsers, single applications, or per-device policies.
+
+### 2. Why is it different?
+- **Tiny, zero-cloud footprint:** Static Go AP daemon (`appgated`, ~19 MB RAM) + single-binary Rust Central Server (`appgate-central`, ~8 MB RAM) with an embedded Web UI and zero external CDN or cloud dependencies.
+- **Works with or without client software:** Enforce policies on phones and laptops transparently via **Device Rules** (`nftables` MAC/IP + DNS learning), **Browser Extensions** (Firefox MV2, Chrome/Edge/Brave MV3), or **Single-App Host Agents** (Windows/Linux).
+- **Zero-Touch Multi-AP & Per-Device Visibility:** Auto-onboard APs in 15 seconds using a site `ENROLL_KEY`, monitor AP-wise and user-wise traffic graphs, and click any device to inspect **MB data consumption**, protocols, and blocked destinations.
+
+### 3. How can I test it in 60 seconds?
+
+1. **Run a safe pre-flight check on your OpenWrt 23.05+ AP (no changes made):**
+   ```sh
+   curl -fsSL https://raw.githubusercontent.com/Kuthes/openwrt-ztna/main/ap/scripts/quick-install.sh | sh -s -- --check-only
+   ```
+2. **Start AppGate Central** (download from [Releases](https://github.com/Kuthes/openwrt-ztna/releases) or build from `central-server/` with `cargo build --release`), then open the Web UI and copy your site's `ENROLL_KEY` from **Access Points**.
+3. **Install & auto-enroll your AP in one command** (auto-detects `arm64`/`armv7`/`mipsle`/`amd64`, verifies SHA-256, validates config, and rolls back automatically on error):
+   ```sh
+   curl -fsSL https://raw.githubusercontent.com/Kuthes/openwrt-ztna/main/ap/scripts/quick-install.sh | sh -s -- \
+     --central-url https://<SERVER_IP>:8443 \
+     --enroll-key <SITE_ENROLL_KEY>
+   ```
+   *(For local lab testing over plain HTTP, add `--allow-insecure-http`.)*
+
+---
 
 ## Documentation & Release Guides
 
-- **[OPENWRT_AP_REQUIREMENTS.md](OPENWRT_AP_REQUIREMENTS.md)** — Hardware, OpenWrt 23.05+ (`fw4`/`nftables`), CPU architecture, and network prerequisites
-- **[INSTALLATION_GUIDE.md](INSTALLATION_GUIDE.md)** — Step-by-step setup for Single-AP, Multi-AP Central Server (Zero-Touch), and OpenWrt ImageBuilder
-- **[RELEASE_NOTES.md](RELEASE_NOTES.md)** — `v0.1.0` highlights, binary artifacts, and checksum verification
-- **[central-server/README.md](central-server/README.md)** — Rust Central Server CLI flags, TLS/encryption options, and API reference
+- **[OPENWRT_AP_REQUIREMENTS.md](OPENWRT_AP_REQUIREMENTS.md):** Hardware, OpenWrt 23.05+ (`fw4`/`nftables`), CPU architecture, and network prerequisites
+- **[INSTALLATION_GUIDE.md](INSTALLATION_GUIDE.md):** Step-by-step setup for 1-Step Guided Install, Single-AP, Multi-AP Central Server, and OpenWrt ImageBuilder
+- **[RELEASE_NOTES.md](RELEASE_NOTES.md):** `v0.1.0` highlights, binary artifacts, and checksum verification
+- **[central-server/README.md](central-server/README.md):** Rust Central Server CLI flags, TLS/encryption options, and API reference
+
+---
+
+## Technical Deep Dive
+
+All forward traffic from wireless/LAN clients is **blocked by default** (`table inet appgate`, `hook forward priority -10`) except essential infrastructure (DNS, NTP, ICMP diagnostics, LAN/multicast). Only authenticated clients using the AppGate extensions, local helper, host `app-agent`, or Central Server **Device Rules** can open outbound connections: either directly via timed `nftables` grants (4-tuple or 5-tuple) or through the AP's authenticated SOCKS5 / HTTP CONNECT proxies, optionally restricted to a single application's domains/CIDRs/ports by **AP Policy Profiles**.
 
 ---
 
