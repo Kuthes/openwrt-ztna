@@ -6,7 +6,7 @@ Generic OpenWrt 23.05+ AP gatekeeper combining:
 - **Authenticated SOCKS5 (`:1080`)** (RFC 1928 CONNECT + RFC 1929 user/pass + remote DNS `ATYP=0x03`).
 - **Authenticated HTTP CONNECT (`:3128`)** (`407 Basic`), enabling native **Chromium MV3** (Chrome, Edge, Brave) extensions without a local helper.
 - **Per-Account Policy Profiles** (`full`, `tally`, `outlook`, `teams`, `m365`, or custom UCI profiles) enforced across all 3 dataplanes (`403 policy_denied` on Grant/HTTP CONNECT, `0x02`/`0x01` on SOCKS5).
-- Zero proprietary dependencies (`ucentral`, `jiowave`, `fec-certs` removed).
+- Zero proprietary or vendor-specific dependencies (pure open-source Go stdlib).
 
 ## 1. Build Release Binaries
 

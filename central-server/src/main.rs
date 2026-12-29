@@ -478,7 +478,7 @@ mod tests {
                     rssi: Some(-54),
                     manufacturer: None,
                     hostname: Some("win-laptop".into()),
-                    ssid: Some("0002_Test_JIO_SPHERE_001".into()),
+                    ssid: Some("AppGate-Lab-5G".into()),
                     bssid: Some("aa:bb:cc:dd:ee:01".into()),
                     band: Some("5 GHz".into()),
                 }],
