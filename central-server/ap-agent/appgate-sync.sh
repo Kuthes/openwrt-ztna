@@ -80,18 +80,25 @@ find_appgated() {
 mkdir -p /var/etc/appgate
 LOOP_COUNT=0
 
-# Ensure dnsmasq logs queries to /tmp/dnsmasq.log so wildcard DNS learning stays active
-if command -v uci >/dev/null 2>&1; then
-	if [ "$(uci -q get dhcp.@dnsmasq[0].logqueries)" != "1" ] || [ "$(uci -q get dhcp.@dnsmasq[0].logfacility)" != "/tmp/dnsmasq.log" ]; then
-		uci set dhcp.@dnsmasq[0].logqueries='1'
-		uci set dhcp.@dnsmasq[0].logfacility='/tmp/dnsmasq.log'
-		uci commit dhcp
-		/etc/init.d/dnsmasq restart >/dev/null 2>&1 || true
-	fi
-fi
-
 while true; do
 	LOOP_COUNT=$((LOOP_COUNT + 1))
+
+	# Self-heal dnsmasq query logging & rotate /tmp/dnsmasq.log (>2 MB) so wildcard DNS learning never stalls
+	if command -v uci >/dev/null 2>&1; then
+		if [ "$(uci -q get dhcp.@dnsmasq[0].logqueries)" != "1" ] || [ "$(uci -q get dhcp.@dnsmasq[0].logfacility)" != "/tmp/dnsmasq.log" ]; then
+			uci set dhcp.@dnsmasq[0].logqueries='1'
+			uci set dhcp.@dnsmasq[0].logfacility='/tmp/dnsmasq.log'
+			uci commit dhcp
+			/etc/init.d/dnsmasq restart >/dev/null 2>&1 || true
+		fi
+	fi
+	if [ -f /tmp/dnsmasq.log ]; then
+		DLOG_SZ=$(wc -c < /tmp/dnsmasq.log 2>/dev/null || echo 0)
+		if [ "${DLOG_SZ:-0}" -gt 2097152 ]; then
+			: > /tmp/dnsmasq.log
+			killall -HUP dnsmasq 2>/dev/null || true
+		fi
+	fi
 	CUR_VER="0"
 	[ -f "$STATE_VER" ] && CUR_VER=$(cat "$STATE_VER" 2>/dev/null || echo "0")
 
