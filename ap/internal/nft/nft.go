@@ -351,10 +351,9 @@ func BuildTableScript(cfg *config.Config) string {
 
 	if len(cfg.BlockedDomains) > 0 {
 		if cfg.LogDrops {
-			b.WriteString("\t\tip daddr @web_block4 limit rate 10/second log prefix \"appgate-block-web \" counter drop\n")
-		} else {
-			b.WriteString("\t\tip daddr @web_block4 counter drop\n")
+			b.WriteString("\t\tip daddr @web_block4 limit rate 10/second log prefix \"appgate-block-web \"\n")
 		}
+		b.WriteString("\t\tip daddr @web_block4 counter drop\n")
 	}
 
 	// Zero-extension, zero-proxy device rules (MAC / IP / CIDR -> one or more profiles).
@@ -371,11 +370,11 @@ func BuildTableScript(cfg *config.Config) string {
 			srcExpr = fmt.Sprintf("ether saddr %s", normClient)
 		}
 		if len(dr.BlockedDomains) > 0 {
+			blkSet := DeviceBlockSetName(normClient)
 			if cfg.LogDrops {
-				fmt.Fprintf(&b, "\t\t%s ip daddr @%s limit rate 10/second log prefix \"appgate-block-dev \" counter drop\n", srcExpr, DeviceBlockSetName(normClient))
-			} else {
-				fmt.Fprintf(&b, "\t\t%s ip daddr @%s counter drop\n", srcExpr, DeviceBlockSetName(normClient))
+				fmt.Fprintf(&b, "\t\t%s ip daddr @%s limit rate 10/second log prefix \"appgate-block-dev \"\n", srcExpr, blkSet)
 			}
+			fmt.Fprintf(&b, "\t\t%s ip daddr @%s counter drop\n", srcExpr, blkSet)
 		}
 		for _, pname := range dr.EffectiveProfiles() {
 			p, ok := resolveProfileConfig(cfg, pname)
@@ -383,16 +382,14 @@ func BuildTableScript(cfg *config.Config) string {
 				// Fail closed for unknown profiles.
 				continue
 			}
-			allowLog := ""
-			if cfg.LogDrops {
-				allowLog = fmt.Sprintf("ct state new limit rate 10/second log prefix \"appgate-allow-%s \" ", DeviceSetName(pname))
+			emitAllow := func(matchExpr string) {
+				if cfg.LogDrops {
+					fmt.Fprintf(&b, "\t\t%s ct state new limit rate 10/second log prefix \"appgate-allow-%s \"\n", matchExpr, DeviceSetName(pname))
+				}
+				fmt.Fprintf(&b, "\t\t%s accept\n", matchExpr)
 			}
 			if p.AllowWildcardAll {
-				if cfg.LogDrops {
-					fmt.Fprintf(&b, "\t\t%s %s\n", srcExpr, strings.TrimSpace(allowLog)+"counter accept")
-				} else {
-					fmt.Fprintf(&b, "\t\t%s accept\n", srcExpr)
-				}
+				emitAllow(srcExpr)
 				continue
 			}
 			portExpr := profilePortMatch(p)
@@ -404,33 +401,17 @@ func BuildTableScript(cfg *config.Config) string {
 			if len(p.AllowedCIDRs) > 0 {
 				cidrs := strings.Join(p.AllowedCIDRs, ", ")
 				if portExpr != "" {
-					if cfg.LogDrops {
-						fmt.Fprintf(&b, "\t\t%s %s %s ip daddr { %s } %saccept\n", srcExpr, protoExpr, portExpr, cidrs, allowLog)
-					} else {
-						fmt.Fprintf(&b, "\t\t%s %s %s ip daddr { %s } accept\n", srcExpr, protoExpr, portExpr, cidrs)
-					}
+					emitAllow(fmt.Sprintf("%s %s %s ip daddr { %s }", srcExpr, protoExpr, portExpr, cidrs))
 				} else {
-					if cfg.LogDrops {
-						fmt.Fprintf(&b, "\t\t%s %s ip daddr { %s } %saccept\n", srcExpr, protoExpr, cidrs, allowLog)
-					} else {
-						fmt.Fprintf(&b, "\t\t%s %s ip daddr { %s } accept\n", srcExpr, protoExpr, cidrs)
-					}
+					emitAllow(fmt.Sprintf("%s %s ip daddr { %s }", srcExpr, protoExpr, cidrs))
 				}
 			}
 			if len(p.AllowedDomains) > 0 {
 				setName := DeviceSetName(pname)
 				if portExpr != "" {
-					if cfg.LogDrops {
-						fmt.Fprintf(&b, "\t\t%s %s %s ip daddr @%s %saccept\n", srcExpr, protoExpr, portExpr, setName, allowLog)
-					} else {
-						fmt.Fprintf(&b, "\t\t%s %s %s ip daddr @%s accept\n", srcExpr, protoExpr, portExpr, setName)
-					}
+					emitAllow(fmt.Sprintf("%s %s %s ip daddr @%s", srcExpr, protoExpr, portExpr, setName))
 				} else {
-					if cfg.LogDrops {
-						fmt.Fprintf(&b, "\t\t%s %s ip daddr @%s %saccept\n", srcExpr, protoExpr, setName, allowLog)
-					} else {
-						fmt.Fprintf(&b, "\t\t%s %s ip daddr @%s accept\n", srcExpr, protoExpr, setName)
-					}
+					emitAllow(fmt.Sprintf("%s %s ip daddr @%s", srcExpr, protoExpr, setName))
 				}
 			}
 		}
