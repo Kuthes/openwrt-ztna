@@ -21,6 +21,11 @@
     trafficMode: "volume",
     entityView: "ap",
     appView: "apps",
+    topoFilter: "all",
+    selectedNodeId: null,
+    lastTopoSignature: "",
+    lastSuccessAt: 0,
+    lastError: null,
     expandedDeviceKey: null,
   };
 
@@ -31,6 +36,8 @@
   let ecSecDonut = null;
   let ecAppBar = null;
   let cyTopo = null;
+  const chartObservers = new WeakMap();
+  let topoObserver = null;
 
   const $ = (id) => document.getElementById(id);
 
@@ -218,7 +225,13 @@
       state.devices = devices.devices || [];
       state.events = events.events || [];
       state.usage = usage.usage || [];
+      state.lastSuccessAt = Date.now();
+      state.lastError = null;
       renderAll();
+    } catch (err) {
+      state.lastError = err?.message || "API request failed";
+      updateHealthBanner();
+      throw err;
     } finally {
       if (refreshBtn) {
         refreshBtn.disabled = false;
@@ -275,6 +288,22 @@
     const outOfSync = state.aps.filter((a) => curVer > 0 && (a.applied_version || 0) < curVer);
 
     $("kpi-aps").textContent = `${onlineAps} / ${state.aps.length}`;
+    const apsSub = $("kpi-aps-sub");
+    if (apsSub) {
+      if (!state.aps.length) {
+        apsSub.textContent = "No APs enrolled";
+        apsSub.className = "metric-sub kpi-trend kpi-trend-warn";
+      } else if (onlineAps === 0) {
+        apsSub.textContent = "All APs offline";
+        apsSub.className = "metric-sub kpi-trend kpi-trend-danger";
+      } else if (onlineAps < state.aps.length) {
+        apsSub.textContent = `${state.aps.length - onlineAps} offline · 120s heartbeat`;
+        apsSub.className = "metric-sub kpi-trend kpi-trend-warn";
+      } else {
+        apsSub.textContent = "All APs online · 120s heartbeat";
+        apsSub.className = "metric-sub kpi-trend kpi-trend-ok";
+      }
+    }
     $("kpi-clients").textContent = `${connectedClients}`;
     $("kpi-clients-sub").textContent = connectedClients
       ? `${band5} on 5 GHz · ${band24} on 2.4 GHz`
@@ -310,24 +339,7 @@
     $("kpi-sync-sub").className = `metric-sub kpi-trend ${outOfSync.length ? "kpi-trend-warn" : "kpi-trend-ok"}`;
     didInitialCountUp = true;
 
-    const alertBanner = $("sync-alert-banner");
-    if (alertBanner) {
-      if (outOfSync.length) {
-        const names = outOfSync.map((a) => a.name).join(", ");
-        const msg = `Configuration out of sync on ${outOfSync.length} AP${outOfSync.length === 1 ? "" : "s"} (${names}). Waiting for AP sync poll.`;
-        alertBanner.textContent = msg;
-        alertBanner.classList.remove("hidden");
-        const key = `${curVer}:${names}`;
-        if (lastSyncAlertKey !== key) {
-          lastSyncAlertKey = key;
-          toast(msg, "error");
-        }
-      } else {
-        alertBanner.classList.add("hidden");
-        alertBanner.textContent = "";
-        lastSyncAlertKey = "";
-      }
-    }
+    updateHealthBanner(onlineAps, outOfSync);
 
     $("nav-cnt-aps").textContent = state.aps.length;
     $("nav-cnt-clients").textContent = connectedClients;
@@ -1446,11 +1458,66 @@
     return getComputedStyle(document.documentElement).getPropertyValue(name).trim();
   }
 
+  function updateHealthBanner(onlineApsArg, outOfSyncArg) {
+    const alertBanner = $("sync-alert-banner");
+    if (!alertBanner) return;
+    const curVer = state.site?.config_version || 0;
+    const onlineAps = onlineApsArg ?? state.aps.filter((a) => a.online).length;
+    const outOfSync = outOfSyncArg ?? state.aps.filter((a) => curVer > 0 && (a.applied_version || 0) < curVer);
+    const nowSec = Math.floor(Date.now() / 1000);
+    const newestSeen = state.aps.reduce((m, a) => Math.max(m, a.last_seen_at || 0), 0);
+    const isStale = state.aps.length > 0 && newestSeen > 0 && (nowSec - newestSeen) > 180;
+
+    alertBanner.classList.remove("alert-warn", "alert-danger");
+    if (state.lastError) {
+      alertBanner.textContent = `API request failed: ${state.lastError}. Displayed telemetry may be stale.`;
+      alertBanner.classList.add("alert-danger");
+      alertBanner.classList.remove("hidden");
+      return;
+    }
+    if (state.aps.length > 0 && onlineAps === 0) {
+      alertBanner.textContent = `All ${state.aps.length} enrolled AP${state.aps.length === 1 ? "" : "s"} are offline. Check AP connectivity and appgate-sync.`;
+      alertBanner.classList.add("alert-danger");
+      alertBanner.classList.remove("hidden");
+      return;
+    }
+    if (outOfSync.length) {
+      const names = outOfSync.map((a) => a.name).join(", ");
+      const msg = `Configuration out of sync on ${outOfSync.length} AP${outOfSync.length === 1 ? "" : "s"} (${names}). Waiting for AP sync poll.`;
+      alertBanner.textContent = msg;
+      alertBanner.classList.add("alert-warn");
+      alertBanner.classList.remove("hidden");
+      const key = `${curVer}:${names}`;
+      if (lastSyncAlertKey !== key) {
+        lastSyncAlertKey = key;
+        toast(msg, "error");
+      }
+      return;
+    }
+    if (isStale) {
+      alertBanner.textContent = "Telemetry is stale — no AP heartbeat received in the last 3 minutes.";
+      alertBanner.classList.add("alert-warn");
+      alertBanner.classList.remove("hidden");
+      return;
+    }
+    alertBanner.classList.add("hidden");
+    alertBanner.textContent = "";
+    lastSyncAlertKey = "";
+  }
+
   function ensureChart(elId, existing) {
     const el = $(elId);
     if (!el || typeof echarts === "undefined") return null;
     if (existing && !existing.isDisposed()) return existing;
-    return echarts.init(el);
+    const chart = echarts.init(el);
+    if (typeof ResizeObserver !== "undefined" && !chartObservers.has(el)) {
+      const ro = new ResizeObserver(useDebounce(() => {
+        if (!chart.isDisposed()) chart.resize();
+      }, 100));
+      ro.observe(el);
+      chartObservers.set(el, ro);
+    }
+    return chart;
   }
 
   function getTimeFilteredEvents() {
@@ -1462,7 +1529,13 @@
   }
 
   function renderNocCharts() {
-    if (typeof echarts === "undefined") return;
+    if (typeof echarts === "undefined") {
+      for (const id of ["ec-traffic-area", "ec-entity-bar", "ec-sec-donut", "ec-app-bar"]) {
+        const box = $(id);
+        if (box) box.innerHTML = `<div class="chart-unavailable">Chart library unavailable.</div>`;
+      }
+      return;
+    }
     const textMuted = cssVar("--muted") || "#8B9CAF";
     const textMain = cssVar("--text") || "#E6EDF5";
     const borderCol = cssVar("--border") || "#263342";
@@ -1497,17 +1570,19 @@
           }
           rows = [...appMap.entries()].sort((a, b) => (b[1].rx + b[1].tx) - (a[1].rx + a[1].tx)).slice(0, 7);
         }
-        const xNames = rows.length ? rows.map((x) => x[0]) : ["No Usage Yet"];
-        const dlVals = rows.length ? rows.map((x) => Number(x[1].rx.toFixed(2))) : [0];
-        const ulVals = rows.length ? rows.map((x) => Number(x[1].tx.toFixed(2))) : [0];
+        const hasUsage = rows.length > 0;
+        const xNames = hasUsage ? rows.map((x) => x[0]) : [];
+        const dlVals = hasUsage ? rows.map((x) => Number(x[1].rx.toFixed(2))) : [];
+        const ulVals = hasUsage ? rows.map((x) => Number(x[1].tx.toFixed(2))) : [];
         ecTraffic.setOption({
           backgroundColor: "transparent",
           animationDuration: 320,
           tooltip: { trigger: "axis", axisPointer: { type: "shadow" }, backgroundColor: surfaceCol, borderColor: borderCol, textStyle: { color: textMain, fontSize: 12 } },
-          legend: { bottom: 0, textStyle: { color: textMuted, fontSize: 11 }, data: ["Download (MB)", "Upload (MB)"] },
+          legend: { show: hasUsage, bottom: 0, textStyle: { color: textMuted, fontSize: 11 }, data: ["Download (MB)", "Upload (MB)"] },
           grid: { left: 46, right: 14, top: 14, bottom: 36 },
           xAxis: { type: "category", data: xNames, axisLabel: { color: textMuted, fontSize: 11 }, axisLine: { lineStyle: { color: borderCol } } },
           yAxis: { type: "value", name: "MB", nameTextStyle: { color: textMuted, fontSize: 11 }, splitLine: { lineStyle: { color: borderCol, type: "dashed" } }, axisLabel: { color: textMuted, fontSize: 11 } },
+          graphic: hasUsage ? [] : [{ type: "text", left: "center", top: "middle", style: { text: "No traffic volume recorded yet", fill: textMuted, font: "12px 'IBM Plex Sans', sans-serif" } }],
           series: [
             { name: "Download (MB)", type: "bar", barMaxWidth: 26, data: dlVals, itemStyle: { color: colAccent, borderRadius: [3, 3, 0, 0] } },
             { name: "Upload (MB)", type: "bar", barMaxWidth: 26, data: ulVals, itemStyle: { color: colWarn, borderRadius: [3, 3, 0, 0] } },
@@ -1516,6 +1591,7 @@
       } else {
         if (tDesc) tDesc.textContent = "Time-series allowed vs blocked activity events.";
         const evs = [...getTimeFilteredEvents()].sort((a, b) => (a.ts || 0) - (b.ts || 0));
+        const hasEvents = evs.length > 0;
         const minTs = evs[0]?.ts || 0;
         const maxTs = evs[evs.length - 1]?.ts || minTs;
         const span = Math.max(1, maxTs - minTs);
@@ -1523,23 +1599,26 @@
         const labels = [];
         const allowArr = new Array(nBuckets).fill(0);
         const blockArr = new Array(nBuckets).fill(0);
-        for (let i = 0; i < nBuckets; i++) {
-          const t = minTs + Math.round((span * i) / (nBuckets - 1));
-          labels.push(t ? new Date(t * 1000).toLocaleTimeString([], { hour: "2-digit", minute: "2-digit" }) : `T${i + 1}`);
-        }
-        for (const e of evs) {
-          const idx = span <= 1 ? nBuckets - 1 : Math.min(nBuckets - 1, Math.floor((((e.ts || minTs) - minTs) / span) * nBuckets));
-          if (e.kind === "allow") allowArr[idx] += 1;
-          else if (isBlockEvent(e)) blockArr[idx] += 1;
+        if (hasEvents) {
+          for (let i = 0; i < nBuckets; i++) {
+            const t = minTs + Math.round((span * i) / (nBuckets - 1));
+            labels.push(t ? new Date(t * 1000).toLocaleTimeString([], { hour: "2-digit", minute: "2-digit" }) : `T${i + 1}`);
+          }
+          for (const e of evs) {
+            const idx = span <= 1 ? nBuckets - 1 : Math.min(nBuckets - 1, Math.floor((((e.ts || minTs) - minTs) / span) * nBuckets));
+            if (e.kind === "allow") allowArr[idx] += 1;
+            else if (isBlockEvent(e)) blockArr[idx] += 1;
+          }
         }
         ecTraffic.setOption({
           backgroundColor: "transparent",
           animationDuration: 320,
           tooltip: { trigger: "axis", backgroundColor: surfaceCol, borderColor: borderCol, textStyle: { color: textMain, fontSize: 12 } },
-          legend: { bottom: 0, textStyle: { color: textMuted, fontSize: 11 }, data: ["Allowed", "Blocked"] },
+          legend: { show: hasEvents, bottom: 0, textStyle: { color: textMuted, fontSize: 11 }, data: ["Allowed", "Blocked"] },
           grid: { left: 36, right: 14, top: 14, bottom: 34 },
           xAxis: { type: "category", boundaryGap: false, data: labels, axisLabel: { color: textMuted, fontSize: 11 }, axisLine: { lineStyle: { color: borderCol } } },
           yAxis: { type: "value", splitLine: { lineStyle: { color: borderCol, type: "dashed" } }, axisLabel: { color: textMuted, fontSize: 11 } },
+          graphic: hasEvents ? [] : [{ type: "text", left: "center", top: "middle", style: { text: "No events in selected window", fill: textMuted, font: "12px 'IBM Plex Sans', sans-serif" } }],
           series: [
             {
               name: "Allowed",
@@ -1735,7 +1814,9 @@
       <div class="inspector-kv">${rowsHtml}</div>
       ${actionHtml ? `<div class="toolbar">${actionHtml}</div>` : ""}`;
 
+    state.selectedNodeId = data.id || null;
     $("insp-close-btn")?.addEventListener("click", () => {
+      state.selectedNodeId = null;
       panel.classList.add("hidden");
       layout.classList.remove("with-inspector");
     });
@@ -1744,13 +1825,20 @@
 
   function renderTopology() {
     const el = $("cy-topology");
-    if (!el || typeof cytoscape === "undefined") return;
+    const emptyEl = $("topo-empty-state");
+    if (!el) return;
+    if (typeof cytoscape === "undefined") {
+      if (emptyEl) {
+        emptyEl.textContent = "Topology graph library unavailable.";
+        emptyEl.classList.remove("hidden");
+      }
+      return;
+    }
     const colAccent = cssVar("--accent") || "#19B6A0";
     const colOk = cssVar("--ok") || "#35C98A";
     const colWarn = cssVar("--warn") || "#E7A746";
     const colDanger = cssVar("--danger") || "#E15B65";
     const colText = cssVar("--text") || "#E6EDF5";
-    const colBorder = cssVar("--border-strong") || "#3D4F66";
     const colBg = cssVar("--surface") || "#111923";
 
     const elements = [
@@ -1759,11 +1847,41 @@
 
     const curVer = state.site?.config_version || 1;
     const ruleSet = new Set(state.devices.filter((d) => d.enabled).map((d) => String(d.client || "").toLowerCase()));
+    const clientMb = new Map();
+    for (const u of state.usage) {
+      if (u.app_name === "Wi-Fi Total" && u.client_mac) {
+        clientMb.set(u.client_mac.toLowerCase(), toMb(Number(u.rx_bytes || 0) + Number(u.tx_bytes || 0)));
+      }
+    }
+
+    const connected = state.clients.filter((c) => c.status === "connected");
+    const isClientCovered = (c) => {
+      const mac = String(c.mac || "").toLowerCase();
+      const ip = String(c.ip || "").toLowerCase();
+      return ruleSet.has(mac) || ruleSet.has(ip);
+    };
+
+    const filter = state.topoFilter || "all";
+    const visibleClients = connected.filter((c) => {
+      if (filter === "offline") return false;
+      if (filter === "uncovered") return !isClientCovered(c);
+      return true;
+    });
+
     const apByName = new Map();
+    const apIncluded = new Set();
     for (const ap of state.aps) {
       const id = `ap_${ap.id}`;
       apByName.set(ap.name, id);
-      const count = state.clients.filter((c) => c.status === "connected" && c.ap_name === ap.name).length;
+      const hasUncovered = visibleClients.some((c) => c.ap_name === ap.name);
+      const showAp =
+        filter === "all" ||
+        (filter === "online" && ap.online) ||
+        (filter === "offline" && !ap.online) ||
+        (filter === "uncovered" && hasUncovered);
+      if (!showAp) continue;
+      apIncluded.add(id);
+      const count = connected.filter((c) => c.ap_name === ap.name).length;
       const syncTag = !ap.online ? "Offline" : (ap.applied_version || 0) >= curVer ? "Synced" : "Out of Sync";
       elements.push({
         data: { id, apId: ap.id, label: `${ap.name} (${count})`, kind: "ap", color: ap.online ? colOk : colDanger },
@@ -1773,29 +1891,41 @@
       });
     }
 
-    const clientMb = new Map();
-    for (const u of state.usage) {
-      if (u.app_name === "Wi-Fi Total" && u.client_mac) {
-        clientMb.set(u.client_mac.toLowerCase(), toMb(Number(u.rx_bytes || 0) + Number(u.tx_bytes || 0)));
-      }
-    }
-
-    const connected = state.clients.filter((c) => c.status === "connected");
-    for (const c of connected) {
+    for (const c of visibleClients) {
       const cid = `cl_${c.mac}`;
       const mac = String(c.mac || "").toLowerCase();
-      const ip = String(c.ip || "").toLowerCase();
-      const covered = ruleSet.has(mac) || ruleSet.has(ip);
+      const covered = isClientCovered(c);
       const mb = clientMb.get(mac) || 0;
       const edgeLbl = [c.band || "", mb > 0 ? `${mb.toFixed(0)} MB` : ""].filter(Boolean).join(" · ");
+      const parentAp = apByName.get(c.ap_name);
+      const targetParent = parentAp && apIncluded.has(parentAp) ? parentAp : "central";
+      if (filter === "online" && parentAp && !apIncluded.has(parentAp)) continue;
       elements.push({
         data: { id: cid, mac: c.mac, label: c.hostname || c.ip || c.mac, kind: "client", color: covered ? colAccent : colWarn },
       });
-      const parentAp = apByName.get(c.ap_name) || "central";
       elements.push({
-        data: { id: `e_${parentAp}_${cid}`, source: parentAp, target: cid, edgeLabel: edgeLbl, color: covered ? colAccent : colWarn },
+        data: { id: `e_${targetParent}_${cid}`, source: targetParent, target: cid, edgeLabel: edgeLbl, color: covered ? colAccent : colWarn },
       });
     }
+
+    if (emptyEl) {
+      let emptyMsg = "";
+      if (!state.aps.length && !connected.length) {
+        emptyMsg = "No APs enrolled or wireless clients connected yet.";
+      } else if (elements.length <= 1) {
+        if (filter === "online") emptyMsg = "No APs are currently online.";
+        else if (filter === "offline") emptyMsg = "No offline APs.";
+        else if (filter === "uncovered") emptyMsg = "All connected clients are covered by an active policy.";
+      }
+      if (emptyMsg) {
+        emptyEl.textContent = emptyMsg;
+        emptyEl.classList.remove("hidden");
+      } else {
+        emptyEl.classList.add("hidden");
+      }
+    }
+
+    const signature = elements.map((e) => e.data.id).sort().join("|");
 
     if (!cyTopo) {
       cyTopo = cytoscape({
@@ -1847,15 +1977,42 @@
         layout: { name: "breadthfirst", directed: true, padding: 30, spacingFactor: 1.35 },
       });
       cyTopo.on("tap", "node", (evt) => showNodeInspector(evt.target.data()));
+      state.lastTopoSignature = signature;
+      if (typeof ResizeObserver !== "undefined" && !topoObserver) {
+        topoObserver = new ResizeObserver(useDebounce(() => cyTopo?.resize(), 100));
+        topoObserver.observe(el);
+      }
     } else {
-      cyTopo.json({ elements });
+      const nextMap = new Map(elements.map((e) => [e.data.id, e]));
+      cyTopo.batch(() => {
+        cyTopo.elements().forEach((ele) => {
+          const next = nextMap.get(ele.id());
+          if (!next) ele.remove();
+          else ele.data(next.data);
+        });
+        for (const e of elements) {
+          if (cyTopo.getElementById(e.data.id).empty()) cyTopo.add(e);
+        }
+      });
       cyTopo.style()
         .selector("node")
         .style({ color: colText, "border-color": colBg })
         .selector("edge")
         .style({ color: colText, "text-background-color": colBg })
         .update();
-      cyTopo.layout({ name: "breadthfirst", directed: true, padding: 30, spacingFactor: 1.35 }).run();
+      if (signature !== state.lastTopoSignature) {
+        state.lastTopoSignature = signature;
+        cyTopo.layout({ name: "breadthfirst", directed: true, padding: 30, spacingFactor: 1.35 }).run();
+      }
+      if (state.selectedNodeId) {
+        const sel = cyTopo.getElementById(state.selectedNodeId);
+        if (!sel.empty()) showNodeInspector(sel.data());
+        else {
+          state.selectedNodeId = null;
+          $("topology-inspector")?.classList.add("hidden");
+          $("topology-layout")?.classList.remove("with-inspector");
+        }
+      }
     }
   }
 
@@ -2767,6 +2924,14 @@
       state.trafficMode = btn.dataset.trafficMode;
       document.querySelectorAll("[data-traffic-mode]").forEach((b) => b.classList.toggle("active", b === btn));
       renderNocCharts();
+    };
+  });
+
+  document.querySelectorAll("[data-topo-filter]").forEach((btn) => {
+    btn.onclick = () => {
+      state.topoFilter = btn.dataset.topoFilter;
+      document.querySelectorAll("[data-topo-filter]").forEach((b) => b.classList.toggle("active", b === btn));
+      renderTopology();
     };
   });
 

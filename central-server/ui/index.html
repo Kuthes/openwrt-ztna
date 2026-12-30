@@ -145,7 +145,7 @@
             <div class="metric-cell">
               <div class="metric-label">APs Online</div>
               <div id="kpi-aps" class="metric-value">0 / 0</div>
-              <div class="metric-sub">Heartbeat 120s</div>
+              <div id="kpi-aps-sub" class="metric-sub">Heartbeat 120s</div>
             </div>
             <div class="metric-cell">
               <div class="metric-label">Wireless Clients</div>
@@ -194,6 +194,12 @@
                 <p class="card-desc">Central Server -&gt; OpenWrt APs -&gt; Connected Clients. Click any node to inspect status and policy links.</p>
               </div>
               <div class="toolbar">
+                <div class="seg-group" role="group" aria-label="Topology filter">
+                  <button class="seg-btn active" type="button" data-topo-filter="all">All</button>
+                  <button class="seg-btn" type="button" data-topo-filter="online">Online</button>
+                  <button class="seg-btn" type="button" data-topo-filter="offline">Offline</button>
+                  <button class="seg-btn" type="button" data-topo-filter="uncovered">Uncovered</button>
+                </div>
                 <span class="legend-item small muted"><span class="legend-swatch" style="background:var(--accent)"></span>Central / Covered</span>
                 <span class="legend-item small muted"><span class="legend-swatch" style="background:var(--ok)"></span>AP Online</span>
                 <span class="legend-item small muted"><span class="legend-swatch" style="background:var(--warn)"></span>Uncovered</span>
@@ -203,7 +209,10 @@
             </div>
             <div class="card-body">
               <div id="topology-layout" class="topology-layout">
-                <div id="cy-topology" class="cy-canvas" aria-label="Interactive network topology graph"></div>
+                <div class="topology-stage">
+                  <div id="cy-topology" class="cy-canvas" aria-label="Interactive network topology graph"></div>
+                  <div id="topo-empty-state" class="topo-empty hidden" role="status"></div>
+                </div>
                 <aside id="topology-inspector" class="node-inspector hidden" aria-label="Selected node details"></aside>
               </div>
             </div>
