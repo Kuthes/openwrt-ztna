@@ -42,3 +42,30 @@ pub async fn cytoscape_js() -> Response {
     )
         .into_response()
 }
+
+fn woff2_resp(bytes: &'static [u8]) -> Response {
+    (
+        [
+            (header::CONTENT_TYPE, "font/woff2"),
+            (header::CACHE_CONTROL, "public, max-age=604800"),
+        ],
+        bytes,
+    )
+        .into_response()
+}
+
+pub async fn font_sans_400() -> Response {
+    woff2_resp(include_bytes!("../ui/vendor/fonts/ibm-plex-sans-400.woff2"))
+}
+
+pub async fn font_sans_600() -> Response {
+    woff2_resp(include_bytes!("../ui/vendor/fonts/ibm-plex-sans-600.woff2"))
+}
+
+pub async fn font_mono_400() -> Response {
+    woff2_resp(include_bytes!("../ui/vendor/fonts/ibm-plex-mono-400.woff2"))
+}
+
+pub async fn font_mono_600() -> Response {
+    woff2_resp(include_bytes!("../ui/vendor/fonts/ibm-plex-mono-600.woff2"))
+}

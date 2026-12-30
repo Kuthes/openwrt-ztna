@@ -214,12 +214,18 @@
               <div class="card-header">
                 <div class="card-header-titles">
                   <h2>Network Traffic Analytics</h2>
-                  <p class="card-desc">Time-series allowed vs blocked activity (Apache ECharts).</p>
+                  <p id="traffic-chart-desc" class="card-desc">Download vs upload volume (MB) and time-series traffic events.</p>
                 </div>
-                <div class="seg-group" role="group" aria-label="Time window filter">
-                  <button class="seg-btn active" type="button" data-time-win="all">All</button>
-                  <button class="seg-btn" type="button" data-time-win="24h">24h</button>
-                  <button class="seg-btn" type="button" data-time-win="1h">1h</button>
+                <div class="toolbar">
+                  <div class="seg-group" role="group" aria-label="Traffic chart mode">
+                    <button class="seg-btn active" type="button" data-traffic-mode="volume">Volume (MB)</button>
+                    <button class="seg-btn" type="button" data-traffic-mode="events">Events</button>
+                  </div>
+                  <div class="seg-group" role="group" aria-label="Time window filter">
+                    <button class="seg-btn active" type="button" data-time-win="all">All</button>
+                    <button class="seg-btn" type="button" data-time-win="24h">24h</button>
+                    <button class="seg-btn" type="button" data-time-win="1h">1h</button>
+                  </div>
                 </div>
               </div>
               <div class="card-body">

@@ -3,6 +3,38 @@
    Radii: 6px surfaces, 5px controls, 4px technical tags.
 */
 
+@font-face {
+  font-family: "IBM Plex Sans";
+  font-style: normal;
+  font-weight: 400;
+  font-display: swap;
+  src: url("/fonts/ibm-plex-sans-400.woff2") format("woff2");
+}
+
+@font-face {
+  font-family: "IBM Plex Sans";
+  font-style: normal;
+  font-weight: 600;
+  font-display: swap;
+  src: url("/fonts/ibm-plex-sans-600.woff2") format("woff2");
+}
+
+@font-face {
+  font-family: "IBM Plex Mono";
+  font-style: normal;
+  font-weight: 400;
+  font-display: swap;
+  src: url("/fonts/ibm-plex-mono-400.woff2") format("woff2");
+}
+
+@font-face {
+  font-family: "IBM Plex Mono";
+  font-style: normal;
+  font-weight: 600;
+  font-display: swap;
+  src: url("/fonts/ibm-plex-mono-600.woff2") format("woff2");
+}
+
 :root {
   --bg: #f3f6f9;
   --surface: #ffffff;
@@ -1358,6 +1390,41 @@ tbody tr:last-child td {
 
 .tab-panel {
   animation: panelFadeIn 0.18s ease-out;
+  display: flex;
+  flex-direction: column;
+  gap: 20px;
+}
+
+.metric-value {
+  font-family: var(--font-mono);
+  font-size: 24px;
+  font-weight: 600;
+  font-variant-numeric: tabular-nums;
+  color: var(--text);
+  letter-spacing: -0.02em;
+  line-height: 1.15;
+}
+
+.kpi-trend {
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+  font-size: 12px;
+  font-weight: 500;
+  color: var(--muted);
+}
+
+.kpi-trend-ok { color: var(--ok); }
+.kpi-trend-warn { color: var(--warn); }
+.kpi-trend-danger { color: var(--danger); }
+
+.badge-ok .state-dot {
+  animation: livePulse 2.4s ease-in-out infinite;
+}
+
+@keyframes livePulse {
+  0%, 100% { opacity: 1; }
+  50% { opacity: 0.45; }
 }
 
 @keyframes panelFadeIn {
@@ -2175,6 +2242,41 @@ tbody tr:last-child td {
 
 .tab-panel {
   animation: panelFadeIn 0.18s ease-out;
+  display: flex;
+  flex-direction: column;
+  gap: 20px;
+}
+
+.metric-value {
+  font-family: var(--font-mono);
+  font-size: 24px;
+  font-weight: 600;
+  font-variant-numeric: tabular-nums;
+  color: var(--text);
+  letter-spacing: -0.02em;
+  line-height: 1.15;
+}
+
+.kpi-trend {
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+  font-size: 12px;
+  font-weight: 500;
+  color: var(--muted);
+}
+
+.kpi-trend-ok { color: var(--ok); }
+.kpi-trend-warn { color: var(--warn); }
+.kpi-trend-danger { color: var(--danger); }
+
+.badge-ok .state-dot {
+  animation: livePulse 2.4s ease-in-out infinite;
+}
+
+@keyframes livePulse {
+  0%, 100% { opacity: 1; }
+  50% { opacity: 0.45; }
 }
 
 @keyframes panelFadeIn {

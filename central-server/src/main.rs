@@ -28,6 +28,10 @@ pub fn build_router(state: AppState) -> Router {
         .route("/app.js", get(static_ui::app_js))
         .route("/vendor/echarts.min.js", get(static_ui::echarts_js))
         .route("/vendor/cytoscape.min.js", get(static_ui::cytoscape_js))
+        .route("/fonts/ibm-plex-sans-400.woff2", get(static_ui::font_sans_400))
+        .route("/fonts/ibm-plex-sans-600.woff2", get(static_ui::font_sans_600))
+        .route("/fonts/ibm-plex-mono-400.woff2", get(static_ui::font_mono_400))
+        .route("/fonts/ibm-plex-mono-600.woff2", get(static_ui::font_mono_600))
         // Public health
         .route(
             "/health",

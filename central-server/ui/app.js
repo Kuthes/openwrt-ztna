@@ -18,10 +18,13 @@
     dashUsageView: "device",
     secBlkView: "rules",
     timeWin: "all",
+    trafficMode: "volume",
     entityView: "ap",
     appView: "apps",
     expandedDeviceKey: null,
   };
+
+  let didInitialCountUp = false;
 
   let ecTraffic = null;
   let ecEntity = null;
@@ -274,16 +277,38 @@
     $("kpi-aps").textContent = `${onlineAps} / ${state.aps.length}`;
     $("kpi-clients").textContent = `${connectedClients}`;
     $("kpi-clients-sub").textContent = connectedClients
-      ? `${band5} on 5 GHz, ${band24} on 2.4 GHz`
-      : "Live stations";
+      ? `${band5} on 5 GHz · ${band24} on 2.4 GHz`
+      : "No active stations";
     $("kpi-coverage").textContent = `${covPct}%`;
     $("kpi-coverage-sub").textContent = `${coveredCount} / ${connectedClients} covered`;
-    $("kpi-allow").textContent = `${allowEv}`;
+    $("kpi-coverage-sub").className = `metric-sub kpi-trend ${covPct === 100 || !connectedClients ? "kpi-trend-ok" : "kpi-trend-warn"}`;
+
+    const animateKpi = (el, endVal, suffix = "") => {
+      if (!el) return;
+      if (didInitialCountUp || window.matchMedia("(prefers-reduced-motion: reduce)").matches) {
+        el.textContent = `${endVal}${suffix}`;
+        return;
+      }
+      const start = performance.now();
+      const dur = 320;
+      const tick = (now) => {
+        const p = Math.min(1, (now - start) / dur);
+        el.textContent = `${Math.round(endVal * p)}${suffix}`;
+        if (p < 1) requestAnimationFrame(tick);
+      };
+      requestAnimationFrame(tick);
+    };
+
+    animateKpi($("kpi-allow"), allowEv);
     $("kpi-allow-sub").textContent = `${totalMb.toFixed(2)} MB observed`;
-    $("kpi-block").textContent = `${blockEv}`;
+    $("kpi-allow-sub").className = "metric-sub kpi-trend kpi-trend-ok";
+    animateKpi($("kpi-block"), blockEv);
     $("kpi-block-sub").textContent = `${dropPct}% drop rate`;
+    $("kpi-block-sub").className = `metric-sub kpi-trend ${dropPct >= 50 ? "kpi-trend-danger" : "kpi-trend-warn"}`;
     $("kpi-sync").textContent = outOfSync.length ? `${outOfSync.length} Pending` : "Synced";
     $("kpi-sync-sub").textContent = outOfSync.length ? `${outOfSync.map((a) => a.name).join(", ")}` : "All APs up to date";
+    $("kpi-sync-sub").className = `metric-sub kpi-trend ${outOfSync.length ? "kpi-trend-warn" : "kpi-trend-ok"}`;
+    didInitialCountUp = true;
 
     const alertBanner = $("sync-alert-banner");
     if (alertBanner) {
@@ -1447,56 +1472,98 @@
     const colDanger = cssVar("--danger") || "#E15B65";
     const surfaceCol = cssVar("--surface") || "#111923";
 
-    // 1. Traffic Area Chart
+    // 1. Network Traffic Analytics (Throughput/Volume MB OR Events Area Chart)
     ecTraffic = ensureChart("ec-traffic-area", ecTraffic);
     if (ecTraffic) {
-      const evs = [...getTimeFilteredEvents()].sort((a, b) => (a.ts || 0) - (b.ts || 0));
-      const minTs = evs[0]?.ts || 0;
-      const maxTs = evs[evs.length - 1]?.ts || minTs;
-      const span = Math.max(1, maxTs - minTs);
-      const nBuckets = 12;
-      const labels = [];
-      const allowArr = new Array(nBuckets).fill(0);
-      const blockArr = new Array(nBuckets).fill(0);
-      for (let i = 0; i < nBuckets; i++) {
-        const t = minTs + Math.round((span * i) / (nBuckets - 1));
-        labels.push(t ? new Date(t * 1000).toLocaleTimeString([], { hour: "2-digit", minute: "2-digit" }) : `T${i + 1}`);
+      const tDesc = $("traffic-chart-desc");
+      if (state.trafficMode === "volume") {
+        if (tDesc) tDesc.textContent = "Actual download vs upload volume (MB) across top applications and devices.";
+        const appMap = new Map();
+        for (const u of state.usage) {
+          if (u.app_name === "Wi-Fi Total") continue;
+          if (!appMap.has(u.app_name)) appMap.set(u.app_name, { rx: 0, tx: 0 });
+          const r = appMap.get(u.app_name);
+          r.rx += toMb(u.rx_bytes);
+          r.tx += toMb(u.tx_bytes);
+        }
+        let rows = [...appMap.entries()].sort((a, b) => (b[1].rx + b[1].tx) - (a[1].rx + a[1].tx)).slice(0, 7);
+        if (!rows.length) {
+          for (const u of state.usage) {
+            const lbl = u.device_name || u.client_mac || "Device";
+            if (!appMap.has(lbl)) appMap.set(lbl, { rx: 0, tx: 0 });
+            const r = appMap.get(lbl);
+            r.rx += toMb(u.rx_bytes);
+            r.tx += toMb(u.tx_bytes);
+          }
+          rows = [...appMap.entries()].sort((a, b) => (b[1].rx + b[1].tx) - (a[1].rx + a[1].tx)).slice(0, 7);
+        }
+        const xNames = rows.length ? rows.map((x) => x[0]) : ["No Usage Yet"];
+        const dlVals = rows.length ? rows.map((x) => Number(x[1].rx.toFixed(2))) : [0];
+        const ulVals = rows.length ? rows.map((x) => Number(x[1].tx.toFixed(2))) : [0];
+        ecTraffic.setOption({
+          backgroundColor: "transparent",
+          animationDuration: 320,
+          tooltip: { trigger: "axis", axisPointer: { type: "shadow" }, backgroundColor: surfaceCol, borderColor: borderCol, textStyle: { color: textMain, fontSize: 12 } },
+          legend: { bottom: 0, textStyle: { color: textMuted, fontSize: 11 }, data: ["Download (MB)", "Upload (MB)"] },
+          grid: { left: 46, right: 14, top: 14, bottom: 36 },
+          xAxis: { type: "category", data: xNames, axisLabel: { color: textMuted, fontSize: 11 }, axisLine: { lineStyle: { color: borderCol } } },
+          yAxis: { type: "value", name: "MB", nameTextStyle: { color: textMuted, fontSize: 11 }, splitLine: { lineStyle: { color: borderCol, type: "dashed" } }, axisLabel: { color: textMuted, fontSize: 11 } },
+          series: [
+            { name: "Download (MB)", type: "bar", barMaxWidth: 26, data: dlVals, itemStyle: { color: colAccent, borderRadius: [3, 3, 0, 0] } },
+            { name: "Upload (MB)", type: "bar", barMaxWidth: 26, data: ulVals, itemStyle: { color: colWarn, borderRadius: [3, 3, 0, 0] } },
+          ],
+        }, true);
+      } else {
+        if (tDesc) tDesc.textContent = "Time-series allowed vs blocked activity events.";
+        const evs = [...getTimeFilteredEvents()].sort((a, b) => (a.ts || 0) - (b.ts || 0));
+        const minTs = evs[0]?.ts || 0;
+        const maxTs = evs[evs.length - 1]?.ts || minTs;
+        const span = Math.max(1, maxTs - minTs);
+        const nBuckets = 12;
+        const labels = [];
+        const allowArr = new Array(nBuckets).fill(0);
+        const blockArr = new Array(nBuckets).fill(0);
+        for (let i = 0; i < nBuckets; i++) {
+          const t = minTs + Math.round((span * i) / (nBuckets - 1));
+          labels.push(t ? new Date(t * 1000).toLocaleTimeString([], { hour: "2-digit", minute: "2-digit" }) : `T${i + 1}`);
+        }
+        for (const e of evs) {
+          const idx = span <= 1 ? nBuckets - 1 : Math.min(nBuckets - 1, Math.floor((((e.ts || minTs) - minTs) / span) * nBuckets));
+          if (e.kind === "allow") allowArr[idx] += 1;
+          else if (isBlockEvent(e)) blockArr[idx] += 1;
+        }
+        ecTraffic.setOption({
+          backgroundColor: "transparent",
+          animationDuration: 320,
+          tooltip: { trigger: "axis", backgroundColor: surfaceCol, borderColor: borderCol, textStyle: { color: textMain, fontSize: 12 } },
+          legend: { bottom: 0, textStyle: { color: textMuted, fontSize: 11 }, data: ["Allowed", "Blocked"] },
+          grid: { left: 36, right: 14, top: 14, bottom: 34 },
+          xAxis: { type: "category", boundaryGap: false, data: labels, axisLabel: { color: textMuted, fontSize: 11 }, axisLine: { lineStyle: { color: borderCol } } },
+          yAxis: { type: "value", splitLine: { lineStyle: { color: borderCol, type: "dashed" } }, axisLabel: { color: textMuted, fontSize: 11 } },
+          series: [
+            {
+              name: "Allowed",
+              type: "line",
+              smooth: true,
+              symbol: "none",
+              data: allowArr,
+              lineStyle: { width: 2, color: colOk },
+              itemStyle: { color: colOk },
+              areaStyle: { color: new echarts.graphic.LinearGradient(0, 0, 0, 1, [{ offset: 0, color: "rgba(53,201,138,0.28)" }, { offset: 1, color: "rgba(53,201,138,0.02)" }]) },
+            },
+            {
+              name: "Blocked",
+              type: "line",
+              smooth: true,
+              symbol: "none",
+              data: blockArr,
+              lineStyle: { width: 2, color: colDanger },
+              itemStyle: { color: colDanger },
+              areaStyle: { color: new echarts.graphic.LinearGradient(0, 0, 0, 1, [{ offset: 0, color: "rgba(225,91,101,0.28)" }, { offset: 1, color: "rgba(225,91,101,0.02)" }]) },
+            },
+          ],
+        }, true);
       }
-      for (const e of evs) {
-        const idx = span <= 1 ? nBuckets - 1 : Math.min(nBuckets - 1, Math.floor((((e.ts || minTs) - minTs) / span) * nBuckets));
-        if (e.kind === "allow") allowArr[idx] += 1;
-        else if (isBlockEvent(e)) blockArr[idx] += 1;
-      }
-      ecTraffic.setOption({
-        backgroundColor: "transparent",
-        tooltip: { trigger: "axis", backgroundColor: surfaceCol, borderColor: borderCol, textStyle: { color: textMain, fontSize: 12 } },
-        legend: { bottom: 0, textStyle: { color: textMuted, fontSize: 11 }, data: ["Allowed", "Blocked"] },
-        grid: { left: 36, right: 14, top: 14, bottom: 34 },
-        xAxis: { type: "category", boundaryGap: false, data: labels, axisLabel: { color: textMuted, fontSize: 11 }, axisLine: { lineStyle: { color: borderCol } } },
-        yAxis: { type: "value", splitLine: { lineStyle: { color: borderCol, type: "dashed" } }, axisLabel: { color: textMuted, fontSize: 11 } },
-        series: [
-          {
-            name: "Allowed",
-            type: "line",
-            smooth: true,
-            symbol: "none",
-            data: allowArr,
-            lineStyle: { width: 2, color: colOk },
-            itemStyle: { color: colOk },
-            areaStyle: { color: new echarts.graphic.LinearGradient(0, 0, 0, 1, [{ offset: 0, color: "rgba(53,201,138,0.28)" }, { offset: 1, color: "rgba(53,201,138,0.02)" }]) },
-          },
-          {
-            name: "Blocked",
-            type: "line",
-            smooth: true,
-            symbol: "none",
-            data: blockArr,
-            lineStyle: { width: 2, color: colDanger },
-            itemStyle: { color: colDanger },
-            areaStyle: { color: new echarts.graphic.LinearGradient(0, 0, 0, 1, [{ offset: 0, color: "rgba(225,91,101,0.28)" }, { offset: 1, color: "rgba(225,91,101,0.02)" }]) },
-          },
-        ],
-      }, true);
     }
 
     // 2. AP-Wise & Client-Wise Stacked Bar Chart
@@ -1690,18 +1757,27 @@
       { data: { id: "central", label: "AppGate Central", kind: "central", color: colAccent } },
     ];
 
+    const curVer = state.site?.config_version || 1;
     const ruleSet = new Set(state.devices.filter((d) => d.enabled).map((d) => String(d.client || "").toLowerCase()));
     const apByName = new Map();
     for (const ap of state.aps) {
       const id = `ap_${ap.id}`;
       apByName.set(ap.name, id);
       const count = state.clients.filter((c) => c.status === "connected" && c.ap_name === ap.name).length;
+      const syncTag = !ap.online ? "Offline" : (ap.applied_version || 0) >= curVer ? "Synced" : "Out of Sync";
       elements.push({
         data: { id, apId: ap.id, label: `${ap.name} (${count})`, kind: "ap", color: ap.online ? colOk : colDanger },
       });
       elements.push({
-        data: { id: `e_c_${id}`, source: "central", target: id, color: ap.online ? colOk : colDanger },
+        data: { id: `e_c_${id}`, source: "central", target: id, edgeLabel: syncTag, color: ap.online ? colOk : colDanger },
       });
+    }
+
+    const clientMb = new Map();
+    for (const u of state.usage) {
+      if (u.app_name === "Wi-Fi Total" && u.client_mac) {
+        clientMb.set(u.client_mac.toLowerCase(), toMb(Number(u.rx_bytes || 0) + Number(u.tx_bytes || 0)));
+      }
     }
 
     const connected = state.clients.filter((c) => c.status === "connected");
@@ -1710,12 +1786,14 @@
       const mac = String(c.mac || "").toLowerCase();
       const ip = String(c.ip || "").toLowerCase();
       const covered = ruleSet.has(mac) || ruleSet.has(ip);
+      const mb = clientMb.get(mac) || 0;
+      const edgeLbl = [c.band || "", mb > 0 ? `${mb.toFixed(0)} MB` : ""].filter(Boolean).join(" · ");
       elements.push({
         data: { id: cid, mac: c.mac, label: c.hostname || c.ip || c.mac, kind: "client", color: covered ? colAccent : colWarn },
       });
       const parentAp = apByName.get(c.ap_name) || "central";
       elements.push({
-        data: { id: `e_${parentAp}_${cid}`, source: parentAp, target: cid, color: covered ? colAccent : colWarn },
+        data: { id: `e_${parentAp}_${cid}`, source: parentAp, target: cid, edgeLabel: edgeLbl, color: covered ? colAccent : colWarn },
       });
     }
 
@@ -1729,37 +1807,44 @@
             style: {
               "background-color": "data(color)",
               "border-color": colBg,
-              "border-width": 2,
+              "border-width": 2.5,
               label: "data(label)",
               color: colText,
+              "font-family": "IBM Plex Sans, sans-serif",
               "font-size": 11,
               "text-valign": "bottom",
-              "text-margin-y": 6,
-              width: 28,
-              height: 28,
+              "text-margin-y": 7,
+              width: 30,
+              height: 30,
             },
           },
           {
             selector: "node[kind='central']",
-            style: { shape: "round-rectangle", width: 34, height: 34 },
+            style: { shape: "round-rectangle", width: 38, height: 38, "border-width": 3 },
           },
           {
             selector: "node[kind='ap']",
-            style: { shape: "round-diamond", width: 32, height: 32 },
+            style: { shape: "diamond", width: 34, height: 34 },
           },
           {
             selector: "edge",
             style: {
-              width: 1.8,
+              width: 2,
               "line-color": "data(color)",
               "target-arrow-color": "data(color)",
               "target-arrow-shape": "triangle",
               "curve-style": "bezier",
-              opacity: 0.78,
+              label: "data(edgeLabel)",
+              color: colText,
+              "font-size": 10,
+              "text-background-color": colBg,
+              "text-background-opacity": 0.85,
+              "text-background-padding": 3,
+              opacity: 0.86,
             },
           },
         ],
-        layout: { name: "breadthfirst", directed: true, padding: 28, spacingFactor: 1.25 },
+        layout: { name: "breadthfirst", directed: true, padding: 30, spacingFactor: 1.35 },
       });
       cyTopo.on("tap", "node", (evt) => showNodeInspector(evt.target.data()));
     } else {
@@ -1767,8 +1852,10 @@
       cyTopo.style()
         .selector("node")
         .style({ color: colText, "border-color": colBg })
+        .selector("edge")
+        .style({ color: colText, "text-background-color": colBg })
         .update();
-      cyTopo.layout({ name: "breadthfirst", directed: true, padding: 28, spacingFactor: 1.25 }).run();
+      cyTopo.layout({ name: "breadthfirst", directed: true, padding: 30, spacingFactor: 1.35 }).run();
     }
   }
 
@@ -2674,6 +2761,14 @@
   $("topo-fit-btn")?.addEventListener("click", () => cyTopo?.fit(undefined, 24));
   $("dash-export-csv")?.addEventListener("click", () => exportEvents("csv"));
   $("dash-export-json")?.addEventListener("click", () => exportEvents("json"));
+
+  document.querySelectorAll("[data-traffic-mode]").forEach((btn) => {
+    btn.onclick = () => {
+      state.trafficMode = btn.dataset.trafficMode;
+      document.querySelectorAll("[data-traffic-mode]").forEach((b) => b.classList.toggle("active", b === btn));
+      renderNocCharts();
+    };
+  });
 
   document.querySelectorAll("[data-time-win]").forEach((btn) => {
     btn.onclick = () => {
