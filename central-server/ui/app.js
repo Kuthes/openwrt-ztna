@@ -11,6 +11,7 @@
     accounts: [],
     devices: [],
     events: [],
+    timeseries: null,
     usage: [],
     tab: "overview",
     dashApView: "fleet",
@@ -205,7 +206,7 @@
     }
     try {
       const limit = Number($("events-limit")?.value || 100);
-      const [site, aps, clients, profiles, webFilters, accounts, devices, events, usage] = await Promise.all([
+      const [site, aps, clients, profiles, webFilters, accounts, devices, events, timeseries, usage] = await Promise.all([
         api(`/api/v1/admin/sites/${state.siteId}`),
         api(`/api/v1/admin/sites/${state.siteId}/aps`),
         api(`/api/v1/admin/sites/${state.siteId}/clients`),
@@ -214,6 +215,7 @@
         api(`/api/v1/admin/sites/${state.siteId}/accounts`),
         api(`/api/v1/admin/sites/${state.siteId}/devices`),
         api(`/api/v1/admin/sites/${state.siteId}/events?limit=${limit}`),
+        api(`/api/v1/admin/sites/${state.siteId}/events/timeseries?window=${encodeURIComponent(state.timeWin)}&buckets=12`),
         api(`/api/v1/admin/sites/${state.siteId}/usage`),
       ]);
       state.site = site;
@@ -224,6 +226,7 @@
       state.accounts = accounts.accounts || [];
       state.devices = devices.devices || [];
       state.events = events.events || [];
+      state.timeseries = timeseries || null;
       state.usage = usage.usage || [];
       state.lastSuccessAt = Date.now();
       state.lastError = null;
@@ -1523,9 +1526,8 @@
   function getTimeFilteredEvents() {
     if (state.timeWin === "all") return state.events;
     const cutoffSec = state.timeWin === "1h" ? 3600 : 86400;
-    const maxTs = state.events.reduce((m, e) => Math.max(m, e.ts || 0), 0);
-    if (!maxTs) return state.events;
-    return state.events.filter((e) => (e.ts || 0) >= maxTs - cutoffSec);
+    const nowSec = state.timeseries?.server_now || Math.floor(Date.now() / 1000);
+    return state.events.filter((e) => (e.ts || 0) >= nowSec - cutoffSec);
   }
 
   function renderNocCharts() {
@@ -1589,25 +1591,42 @@
           ],
         }, true);
       } else {
-        if (tDesc) tDesc.textContent = "Time-series allowed vs blocked activity events.";
-        const evs = [...getTimeFilteredEvents()].sort((a, b) => (a.ts || 0) - (b.ts || 0));
-        const hasEvents = evs.length > 0;
-        const minTs = evs[0]?.ts || 0;
-        const maxTs = evs[evs.length - 1]?.ts || minTs;
-        const span = Math.max(1, maxTs - minTs);
-        const nBuckets = 12;
-        const labels = [];
-        const allowArr = new Array(nBuckets).fill(0);
-        const blockArr = new Array(nBuckets).fill(0);
-        if (hasEvents) {
-          for (let i = 0; i < nBuckets; i++) {
-            const t = minTs + Math.round((span * i) / (nBuckets - 1));
-            labels.push(t ? new Date(t * 1000).toLocaleTimeString([], { hour: "2-digit", minute: "2-digit" }) : `T${i + 1}`);
+        const tsBuckets = state.timeseries?.window === state.timeWin ? (state.timeseries?.buckets || []) : null;
+        if (tDesc) {
+          tDesc.textContent = tsBuckets
+            ? "Time-series allowed vs blocked activity events (server-aggregated)."
+            : "Time-series allowed vs blocked activity events.";
+        }
+        let labels = [];
+        let allowArr = [];
+        let blockArr = [];
+        let hasEvents = false;
+        if (tsBuckets && tsBuckets.length > 0) {
+          hasEvents = (state.timeseries.total_allow + state.timeseries.total_block) > 0;
+          if (hasEvents) {
+            labels = tsBuckets.map((b) => new Date(b.end_ts * 1000).toLocaleTimeString([], { hour: "2-digit", minute: "2-digit" }));
+            allowArr = tsBuckets.map((b) => b.allow);
+            blockArr = tsBuckets.map((b) => b.block);
           }
-          for (const e of evs) {
-            const idx = span <= 1 ? nBuckets - 1 : Math.min(nBuckets - 1, Math.floor((((e.ts || minTs) - minTs) / span) * nBuckets));
-            if (e.kind === "allow") allowArr[idx] += 1;
-            else if (isBlockEvent(e)) blockArr[idx] += 1;
+        } else if (!tsBuckets) {
+          const evs = [...getTimeFilteredEvents()].sort((a, b) => (a.ts || 0) - (b.ts || 0));
+          hasEvents = evs.length > 0;
+          const minTs = evs[0]?.ts || 0;
+          const maxTs = evs[evs.length - 1]?.ts || minTs;
+          const span = Math.max(1, maxTs - minTs);
+          const nBuckets = 12;
+          allowArr = new Array(nBuckets).fill(0);
+          blockArr = new Array(nBuckets).fill(0);
+          if (hasEvents) {
+            for (let i = 0; i < nBuckets; i++) {
+              const t = minTs + Math.round((span * i) / (nBuckets - 1));
+              labels.push(t ? new Date(t * 1000).toLocaleTimeString([], { hour: "2-digit", minute: "2-digit" }) : `T${i + 1}`);
+            }
+            for (const e of evs) {
+              const idx = span <= 1 ? nBuckets - 1 : Math.min(nBuckets - 1, Math.floor((((e.ts || minTs) - minTs) / span) * nBuckets));
+              if (e.kind === "allow") allowArr[idx] += 1;
+              else if (isBlockEvent(e)) blockArr[idx] += 1;
+            }
           }
         }
         ecTraffic.setOption({
@@ -2936,9 +2955,14 @@
   });
 
   document.querySelectorAll("[data-time-win]").forEach((btn) => {
-    btn.onclick = () => {
+    btn.onclick = async () => {
       state.timeWin = btn.dataset.timeWin;
       document.querySelectorAll("[data-time-win]").forEach((b) => b.classList.toggle("active", b === btn));
+      if (state.siteId) {
+        try {
+          state.timeseries = await api(`/api/v1/admin/sites/${state.siteId}/events/timeseries?window=${encodeURIComponent(state.timeWin)}&buckets=12`);
+        } catch {}
+      }
       renderNocCharts();
     };
   });

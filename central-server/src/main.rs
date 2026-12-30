@@ -123,6 +123,10 @@ pub fn build_router(state: AppState) -> Router {
             get(api_admin::list_events),
         )
         .route(
+            "/api/v1/admin/sites/:site_id/events/timeseries",
+            get(api_admin::list_events_timeseries),
+        )
+        .route(
             "/api/v1/admin/sites/:site_id/usage",
             get(api_admin::list_usage),
         )
@@ -447,6 +451,34 @@ mod tests {
             .unwrap();
         assert_eq!(ap2.id, ap2_again.id);
         assert!(db.auth_ap_token(&tok2_again).is_some());
+
+        // Time-series aggregation anchored to now_unix()
+        let now = db::now_unix();
+        db.insert_events(
+            ap.id,
+            vec![
+                IncomingEvent {
+                    ts: Some(now - 7200), // 2h ago: in 24h & all, excluded from 1h
+                    level: "info".into(),
+                    kind: "allow".into(),
+                    message: "old allow".into(),
+                },
+                IncomingEvent {
+                    ts: Some(now - 120), // 2m ago: in 1h, 24h, all
+                    level: "warn".into(),
+                    kind: "block".into(),
+                    message: "recent block".into(),
+                },
+            ],
+        )
+        .unwrap();
+        let ts_1h = db.event_timeseries(site.id, "1h", 12).unwrap();
+        assert_eq!(ts_1h.buckets.len(), 12);
+        assert_eq!(ts_1h.total_allow, 0);
+        assert_eq!(ts_1h.total_block, 2);
+        let ts_24h = db.event_timeseries(site.id, "24h", 12).unwrap();
+        assert_eq!(ts_24h.total_allow, 1);
+        assert_eq!(ts_24h.total_block, 2);
     }
 
     #[test]

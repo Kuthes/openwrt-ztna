@@ -401,6 +401,23 @@ pub struct EventRow {
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize)]
+pub struct EventTimeSeriesBucket {
+    pub start_ts: i64,
+    pub end_ts: i64,
+    pub allow: i64,
+    pub block: i64,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize)]
+pub struct EventTimeSeries {
+    pub server_now: i64,
+    pub window: String,
+    pub total_allow: i64,
+    pub total_block: i64,
+    pub buckets: Vec<EventTimeSeriesBucket>,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize)]
 pub struct IncomingEvent {
     pub ts: Option<i64>,
     #[serde(default = "default_info")]
@@ -2451,6 +2468,94 @@ impl Db {
             })
         })?;
         rows.collect()
+    }
+
+    /// Aggregates allow/block event counts into fixed time buckets anchored to `now_unix()`.
+    pub fn event_timeseries(
+        &self,
+        site_id: i64,
+        window: &str,
+        buckets_count: i64,
+    ) -> Result<EventTimeSeries, rusqlite::Error> {
+        let server_now = now_unix();
+        let n = buckets_count.clamp(2, 60) as usize;
+        let norm_window = match window {
+            "1h" => "1h",
+            "24h" => "24h",
+            _ => "all",
+        };
+        let conn = self.conn.lock().unwrap();
+        let (start_ts, end_ts) = match norm_window {
+            "1h" => (server_now - 3600, server_now),
+            "24h" => (server_now - 86400, server_now),
+            _ => {
+                let min_ts: Option<i64> = conn
+                    .query_row(
+                        "SELECT MIN(e.ts) FROM ap_events e JOIN aps a ON e.ap_id = a.id WHERE a.site_id = ?1",
+                        params![site_id],
+                        |r| r.get(0),
+                    )?;
+                match min_ts {
+                    Some(m) => (m.min(server_now - 60), server_now.max(m + 1)),
+                    None => {
+                        return Ok(EventTimeSeries {
+                            server_now,
+                            window: norm_window.to_string(),
+                            total_allow: 0,
+                            total_block: 0,
+                            buckets: Vec::new(),
+                        });
+                    }
+                }
+            }
+        };
+
+        let span = (end_ts - start_ts).max(1);
+        let mut buckets: Vec<EventTimeSeriesBucket> = (0..n)
+            .map(|i| {
+                let b_start = start_ts + ((span * (i as i64)) / (n as i64));
+                let b_end = start_ts + ((span * ((i + 1) as i64)) / (n as i64));
+                EventTimeSeriesBucket {
+                    start_ts: b_start,
+                    end_ts: b_end,
+                    allow: 0,
+                    block: 0,
+                }
+            })
+            .collect();
+
+        let mut stmt = conn.prepare(
+            "SELECT
+                MIN(?4 - 1, MAX(0, CAST(((e.ts - ?2) * ?4) / ?3 AS INTEGER))) AS idx,
+                SUM(CASE WHEN e.kind = 'allow' THEN 1 ELSE 0 END) AS allow_cnt,
+                SUM(CASE WHEN e.kind IN ('block', 'drop') THEN 1 ELSE 0 END) AS block_cnt
+             FROM ap_events e
+             JOIN aps a ON e.ap_id = a.id
+             WHERE a.site_id = ?1 AND e.ts >= ?2 AND e.ts <= ?5
+             GROUP BY idx",
+        )?;
+        let rows = stmt.query_map(
+            params![site_id, start_ts, span, n as i64, end_ts],
+            |r| Ok((r.get::<_, i64>(0)?, r.get::<_, i64>(1)?, r.get::<_, i64>(2)?)),
+        )?;
+        let mut total_allow = 0i64;
+        let mut total_block = 0i64;
+        for row in rows {
+            let (idx, allow_cnt, block_cnt) = row?;
+            if let Some(b) = buckets.get_mut(idx as usize) {
+                b.allow = allow_cnt;
+                b.block = block_cnt;
+                total_allow += allow_cnt;
+                total_block += block_cnt;
+            }
+        }
+        Ok(EventTimeSeries {
+            server_now,
+            window: norm_window.to_string(),
+            total_allow,
+            total_block,
+            buckets,
+        })
     }
 
     pub fn upsert_traffic_usage(

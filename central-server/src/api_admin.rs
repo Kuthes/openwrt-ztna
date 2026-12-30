@@ -40,6 +40,12 @@ pub struct EventsQuery {
     pub limit: Option<i64>,
 }
 
+#[derive(Deserialize)]
+pub struct TimeSeriesQuery {
+    pub window: Option<String>,
+    pub buckets: Option<i64>,
+}
+
 #[derive(Serialize)]
 struct ErrorBody {
     error: String,
@@ -705,6 +711,23 @@ pub async fn list_events(
     }
     match state.db.list_events(site_id, q.limit.unwrap_or(100)) {
         Ok(events) => Json(json!({ "events": events })).into_response(),
+        Err(e) => err_resp(StatusCode::INTERNAL_SERVER_ERROR, e.to_string()),
+    }
+}
+
+pub async fn list_events_timeseries(
+    State(state): State<AppState>,
+    jar: CookieJar,
+    Path(site_id): Path<i64>,
+    Query(q): Query<TimeSeriesQuery>,
+) -> Response {
+    if let Err(r) = require_admin(&jar, &state) {
+        return r;
+    }
+    let window = q.window.as_deref().unwrap_or("all");
+    let buckets = q.buckets.unwrap_or(12);
+    match state.db.event_timeseries(site_id, window, buckets) {
+        Ok(ts) => Json(ts).into_response(),
         Err(e) => err_resp(StatusCode::INTERNAL_SERVER_ERROR, e.to_string()),
     }
 }
