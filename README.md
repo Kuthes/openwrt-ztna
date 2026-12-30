@@ -90,7 +90,7 @@ All forward traffic from wireless/LAN clients is **blocked by default** (`table 
    ```
    *(For local lab testing over plain HTTP, add `--allow-insecure-http`.)*
 
-Full guides: [INSTALLATION_GUIDE.md](INSTALLATION_GUIDE.md) | [RELEASE_NOTES.md](RELEASE_NOTES.md) | [central-server/README.md](central-server/README.md) | [ap/README.md](ap/README.md)
+Full guides: [INSTALLATION_GUIDE.md](INSTALLATION_GUIDE.md) | [Troubleshooting & Recovery](INSTALLATION_GUIDE.md#troubleshooting--recovery) | [RELEASE_NOTES.md](RELEASE_NOTES.md) | [central-server/README.md](central-server/README.md) | [ap/README.md](ap/README.md)
 
 ---
 

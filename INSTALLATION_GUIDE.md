@@ -167,11 +167,79 @@ For production deployments where APs must survive reboots and resets without man
 
 ---
 
-## Quick Troubleshooting
+## Troubleshooting & Recovery
 
-| Symptom | What to Check |
-| :--- | :--- |
-| **AP shows Offline in UI** | Check `cat /tmp/appgate-sync.log` on the AP and verify `curl -s http://<SERVER_IP>:8443/health` succeeds from the AP. |
-| **Client cannot load any website** | Verify `table inet appgate` is loaded (`nft list table inet appgate`), and check if the client is using QUIC/DoH (disable QUIC/DoH or use `browser-prefs/`). |
-| **AP loses AppGate after reboot** | Make sure `appgated` is in `/usr/bin/appgated` (not `/tmp/appgated`) and `/etc/init.d/appgate-sync enable` was run. |
-| **Windows/Android shows "No Internet" even when allowed** | Ensure captive-portal/connectivity-check endpoints are allowed in your site policy or default infrastructure rules. |
+### 1. AP Shows Offline or Fails to Enroll
+- Check sync agent logs and running processes on the AP:
+  ```sh
+  ps w | grep appgate
+  tail -n 30 /tmp/appgate-sync.log
+  logread | grep appgate-sync
+  ```
+- Verify Central Server reachability from the AP:
+  ```sh
+  curl -fsS https://<SERVER_IP>:8443/health
+  # Or with a private CA:
+  curl -fsS --cacert /etc/appgate-ca.crt https://<SERVER_IP>:8443/health
+  ```
+- If testing over plain `http://` in a local lab, make sure `ALLOW_INSECURE_HTTP=1` is set in `/etc/appgate-sync.conf` (plain HTTP is rejected by default).
+- If an `ENROLL_KEY` was rotated after copying the config, copy the new `ENROLL_KEY` from **Access Points -> Zero-Touch AP Onboarding**.
+
+### 2. Allowed App / YouTube / Instagram Media Not Loading
+- **Check `dnsmasq` query logging** (`appgated` learns CDN IPs from `/tmp/dnsmasq.log`):
+  ```sh
+  uci show dhcp.@dnsmasq[0] | grep -E "logqueries|logfacility"
+  tail -n 15 /tmp/dnsmasq.log
+  ```
+  If missing or stale, `appgate-sync.sh` restores it on the next poll, or run:
+  ```sh
+  uci set dhcp.@dnsmasq[0].logqueries='1'
+  uci set dhcp.@dnsmasq[0].logfacility='/tmp/dnsmasq.log'
+  uci commit dhcp && /etc/init.d/dnsmasq restart
+  ```
+- **Inspect dropped packets** to see which destination IP/port is being blocked:
+  ```sh
+  dmesg | grep appgate-drop | tail -n 20
+  nft list set inet appgate dev_allow_youtube
+  nft list set inet appgate dev_allow_social_media
+  ```
+  *(If a client uses Private DNS / DoH on Android/iOS or browser DoH, disable Private DNS on the device so queries go through the AP's `dnsmasq`.)*
+
+### 3. Client Cannot Load Any Website
+- Confirm `appgated` is listening and `table inet appgate` is active:
+  ```sh
+  curl -s http://127.0.0.1:8080/api/v1/health
+  nft list table inet appgate | head -n 40
+  ```
+- Verify the client's MAC/IP matches its **Device Rule** (if the phone uses a randomized MAC per SSID, disable MAC randomization for that SSID or match by the randomized MAC shown in **Clients**).
+- For browser extension users, apply `browser-prefs/` (`firefox-user.js` or `chromium-policies.json`) so QUIC (`UDP/443`) and DoH do not bypass the proxy.
+
+### 4. Data Consumption (MB) or "By Application" Is Empty
+- Verify station counters (`iw`) and `conntrack` byte accounting on the AP:
+  ```sh
+  iw dev wlan1 station dump | grep -E "Station|rx bytes|tx bytes"
+  cat /proc/sys/net/netfilter/nf_conntrack_acct   # should be 1
+  curl -s http://127.0.0.1:8080/api/v1/usage
+  ```
+- Wait 15 to 30 seconds for `appgate-sync.sh` to push the next `/api/v1/ap/usage` batch, then click **Refresh** on the Dashboard.
+
+### 5. AP Loses AppGate After Reboot
+- Confirm `appgated` is stored persistently in `/usr/sbin/appgated` (not `/tmp/appgated`) and `procd` is enabled:
+  ```sh
+  ls -lh /usr/sbin/appgated /etc/init.d/appgate-sync
+  /etc/init.d/appgate-sync enable
+  ```
+- On low-flash APs (`< 12 MB` free `/overlay`), use **Option C** (`build-openwrt-image.sh`) to bake `appgated` into SquashFS, or let `appgate-sync.sh` re-pull `/tmp/appgated` from Central Server on boot.
+
+### 6. Windows `app-agent` Permission Error (`ERROR_ACCESS_DENIED` / `error=5`)
+- Run `app_agent.py` or its test suite from an **Administrator** PowerShell prompt (`GetExtendedTCPTable` requires elevated privileges for live socket-to-PID inspection).
+
+### 7. Emergency Bypass / Clean Rollback on the AP
+If an AP rule locks out clients during testing and you need immediate recovery over SSH:
+```sh
+/etc/init.d/appgate-sync stop 2>/dev/null || true
+/etc/init.d/appgate stop 2>/dev/null || true
+killall appgated 2>/dev/null || true
+nft delete table inet appgate 2>/dev/null || true
+```
+To cleanly uninstall standalone files, run `sh ap/scripts/uninstall.sh`.
