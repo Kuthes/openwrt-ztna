@@ -37,6 +37,10 @@ Unlike traditional VPN-based remote access, AppGate controls which applications 
 
 ![Per-Device Data Consumption Drill-Down](docs/screenshots/dashboard-device-drilldown.png)
 
+**Security Analytics** — Blocked connection analysis, DNS anomaly detection, device risk scores, and unauthorized access attempts:
+
+![AppGate Security Analytics](docs/screenshots/security-analytics.png)
+
 ---
 
 ## 2. Live Architecture Diagram
